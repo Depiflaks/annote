@@ -13,7 +13,6 @@ const app = express();
 
 app.use(createApiApp({ store, adminKey }));
 app.use(express.static(path.join(root, "dist")));
-app.get("*splat", (_request, response) => response.sendFile(path.join(root, "dist", "index.html")));
 
 app.listen(port, () => {
   console.log(`Annote is listening on http://127.0.0.1:${port}`);

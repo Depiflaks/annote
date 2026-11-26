@@ -85,14 +85,14 @@ function renderDashboard(project: Project, projects: Project[], annotations: Ann
   app.innerHTML = `
     <div class="shell">
       <aside class="sidebar">
-        <a class="brand" href="/dashboard.html"><span class="brand-mark"><i data-lucide="message-square"></i></span><span>Annote</span></a>
+        <a class="brand" href="/"><span class="brand-mark"><i data-lucide="message-square"></i></span><span>Annote</span></a>
         <nav aria-label="Primary navigation"><a class="nav-item ${view === "feedback" ? "active" : ""}" href="#feedback"><i data-lucide="message-square"></i>Feedback <span>${open.length}</span></a><a class="nav-item ${view === "setup" ? "active" : ""}" href="#setup"><i data-lucide="settings-2"></i>Setup</a></nav>
         <div class="sidebar-foot"><span class="status-dot"></span>Self-hosted</div>
       </aside>
       <main class="workspace">
         <header class="topbar">
           <div class="project-heading"><p class="eyebrow">Client review</p><label class="project-select" for="project-selector"><span>Project</span><select id="project-selector">${projects.map((entry) => `<option value="${escapeHtml(entry.id)}" ${entry.id === project.id ? "selected" : ""}>${escapeHtml(entry.name)}</option>`).join("")}</select></label></div>
-          <div class="top-actions"><button class="icon-action" id="edit-project" title="Project settings" aria-label="Project settings"><i data-lucide="pencil"></i></button><button class="button secondary icon-text" id="new-project"><i data-lucide="plus"></i>New project</button>${view === "feedback" ? '<a class="button secondary icon-text" href="/demo.html" target="_blank"><i data-lucide="external-link"></i>Open preview</a>' : '<button class="button primary icon-text" id="copy-snippet"><i data-lucide="clipboard"></i>Copy install</button>'}</div>
+          <div class="top-actions"><button class="icon-action" id="edit-project" title="Project settings" aria-label="Project settings"><i data-lucide="pencil"></i></button><button class="button secondary icon-text" id="new-project"><i data-lucide="plus"></i>New project</button>${view === "setup" ? '<button class="button primary icon-text" id="copy-snippet"><i data-lucide="clipboard"></i>Copy install</button>' : ""}</div>
         </header>
         <section class="review-strip" aria-label="Review access">
           <div><span class="strip-label">Review ID</span><code>${project.id}</code></div>
@@ -124,7 +124,7 @@ function renderEmptyDashboard() {
   app.innerHTML = `
     <div class="shell">
       <aside class="sidebar">
-        <a class="brand" href="/dashboard.html"><span class="brand-mark"><i data-lucide="message-square"></i></span><span>Annote</span></a>
+        <a class="brand" href="/"><span class="brand-mark"><i data-lucide="message-square"></i></span><span>Annote</span></a>
         <div class="sidebar-foot"><span class="status-dot"></span>Self-hosted</div>
       </aside>
       <main class="workspace">
@@ -256,7 +256,7 @@ function renderFeedbackView(annotations: Annotation[], open: Annotation[], resol
 }
 
 function renderSetupView(project: Project) {
-  return `<section class="setup-section"><div><p class="eyebrow">Install anywhere</p><h2>One script, any website.</h2><p>Load the widget from your Annote server, then mount it with this review ID. It works on a static site, CMS theme, React app, Laravel project, or any page that can load JavaScript.</p><a class="button secondary icon-text" href="/demo.html" target="_blank"><i data-lucide="external-link"></i>Open example</a></div><pre><code>${escapeHtml(embedSnippet(project))}</code></pre></section>`;
+  return `<section class="setup-section"><div><p class="eyebrow">Install anywhere</p><h2>One script, any website.</h2><p>Load the widget from your Annote server, then mount it with this review ID. It works on a static site, CMS theme, React app, Laravel project, or any page that can load JavaScript.</p></div><pre><code>${escapeHtml(embedSnippet(project))}</code></pre></section>`;
 }
 
 function annotationRow(annotation: Annotation, number: number) {
@@ -272,7 +272,7 @@ function annotationRow(annotation: Annotation, number: number) {
 }
 
 function emptyState() {
-  return `<div class="empty-state"><span class="empty-icon"><i data-lucide="message-square"></i></span><h3>Ready for feedback</h3><p>Send the preview link and review code to your client. Their notes will show up here.</p><a class="button secondary icon-text" href="/demo.html" target="_blank"><i data-lucide="external-link"></i>Open preview</a></div>`;
+  return `<div class="empty-state"><span class="empty-icon"><i data-lucide="message-square"></i></span><h3>Ready for feedback</h3><p>Send the preview link and review code to your client. Their notes will show up here.</p></div>`;
 }
 
 function escapeHtml(value: string) {

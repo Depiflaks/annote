@@ -1,8 +1,10 @@
 services:
   annote:
     build: .
+    image: annote
+    container_name: annote
     ports:
-      - "8787:3000"
+      - "${ANNOTE_PORT:-8787}:3000"
     environment:
       ANNOTE_ADMIN_KEY: ${ANNOTE_ADMIN_KEY:?Set ANNOTE_ADMIN_KEY before starting Annote}
       ANNOTE_DATABASE_PATH: /data/annote.db
