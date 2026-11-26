@@ -1,5 +1,6 @@
 import { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Pencil, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
 import type { Annotation, Project } from "./types";
+import { pageAddress, previewFrom } from "./page";
 import "./style.css";
 
 const apiBase = window.location.port === "5173" ? "http://127.0.0.1:8787" : window.location.origin;
@@ -262,9 +263,10 @@ function annotationRow(annotation: Annotation, number: number) {
   const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
   const resolved = annotation.status === "resolved";
   const pageUrl = externalUrl(annotation.page.url);
+  const pagePath = pageAddress(pageUrl)?.path || annotation.page.path || "/";
   return `<article class="feedback-row ${resolved ? "is-resolved" : ""}">
     <div class="feedback-index">${number}</div>
-    <div class="feedback-body"><div class="feedback-meta"><span class="element-tag">${escapeHtml(annotation.anchor.label)}</span><span>${date}</span>${resolved ? "<span class=\"resolved-label\">Resolved</span>" : ""}</div><p>${escapeHtml(annotation.comment)}</p><span class="feedback-context"><span>${escapeHtml(annotation.anchor.quote || annotation.anchor.text || "Selected element")}</span><span>Page ${escapeHtml(annotation.page.path || "/")}</span></span></div>
+    <div class="feedback-body"><div class="feedback-meta"><span class="element-tag">${escapeHtml(annotation.anchor.label)}</span><span>${date}</span>${resolved ? "<span class=\"resolved-label\">Resolved</span>" : ""}</div><p>${escapeHtml(annotation.comment)}</p><span class="feedback-context"><span>${escapeHtml(annotation.anchor.quote || annotation.anchor.text || "Selected element")}</span><span>Page ${escapeHtml(pagePath)}</span></span></div>
     <div class="feedback-actions">${pageUrl ? `<button class="icon-action" data-open-preview="${annotation.id}" data-page-url="${escapeHtml(pageUrl)}" title="Open live annotation" aria-label="Open live annotation"><i data-lucide="external-link"></i></button>` : ""}${resolved ? `<button class="icon-action" data-id="${annotation.id}" data-status="open" title="Reopen feedback" aria-label="Reopen feedback"><i data-lucide="rotate-ccw"></i></button>` : `<button class="icon-action success" data-id="${annotation.id}" data-status="resolved" title="Resolve feedback" aria-label="Resolve feedback"><i data-lucide="check"></i></button>`}<button class="icon-action danger" data-delete="${annotation.id}" title="Delete feedback" aria-label="Delete feedback"><i data-lucide="trash-2"></i></button></div>
   </article>`;
 }
@@ -311,7 +313,12 @@ async function openAnnotationPreview(annotationId: string, pageUrl: string) {
   try {
     const session = await request<{ token: string }>(`/api/projects/${activeProject.id}/preview-session`, { method: "POST" });
     const destination = new URL(pageUrl);
-    destination.hash = new URLSearchParams({ annote: annotationId, "annote-token": session.token }).toString();
+    const hash = previewFrom(destination)?.hash ?? destination.hash;
+    destination.hash = new URLSearchParams({
+      annote: annotationId,
+      "annote-token": session.token,
+      "annote-route": hash,
+    }).toString();
     if (preview) preview.location.replace(destination.toString());
     else window.open(destination.toString(), "_blank", "noopener");
   } catch (caught) {

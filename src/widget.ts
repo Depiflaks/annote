@@ -1,5 +1,6 @@
 import { Check, Circle, Crosshair, Highlighter, LockKeyhole, MessageSquare, MousePointer2, Pencil, PenTool, Send, Square, Trash2, X, createElement } from "lucide";
 import type { Annotation, AnnotationGeometry, AnnotationKind } from "./types";
+import { pageAddress, previewFrom } from "./page";
 
 export interface AnnoteOptions {
   reviewId: string;
@@ -257,9 +258,9 @@ class AnnoteWidget {
     `;
     this.renderIcons();
     this.bind();
-    this.adoptDashboardPreview();
+    const focusId = this.adoptDashboardPreview();
     if (this.token) {
-      void this.loadAnnotations().then(() => this.showReviewPanel());
+      void this.loadAnnotations(focusId).then(() => this.showReviewPanel());
     }
     return this;
   }
@@ -268,17 +269,37 @@ class AnnoteWidget {
     return `annote:${this.options.apiBase}:${this.options.reviewId}`;
   }
 
-  private hashParameter(name: string) {
-    return new URLSearchParams(window.location.hash.slice(1)).get(name) || "";
+  private get pageAnnotations() {
+    const current = pageAddress(window.location.href);
+    return this.annotations.filter(({ page }) => {
+      const address = pageAddress(page.url);
+      return address && address.origin === current?.origin && address.path === current.path;
+    });
   }
 
   private adoptDashboardPreview() {
-    const token = this.hashParameter("annote-token");
-    if (!token) return;
-    this.token = token;
-    sessionStorage.setItem(this.sessionKey(), token);
-    const annotationId = this.hashParameter("annote");
-    history.replaceState(null, "", `${window.location.pathname}${window.location.search}${annotationId ? `#annote=${encodeURIComponent(annotationId)}` : ""}`);
+    const url = new URL(window.location.href);
+    const preview = previewFrom(url);
+    if (!preview) return null;
+    if (preview.token) {
+      this.token = preview.token;
+      sessionStorage.setItem(this.sessionKey(), preview.token);
+    }
+    const oldURL = url.href;
+    url.hash = preview.hash;
+    history.replaceState(history.state, "", url);
+    window.dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: url.href }));
+    return preview.id;
+  }
+
+  private refreshPage() {
+    this.element<HTMLElement>(".marker-card").hidden = true;
+    if (this.picking) this.stopPicking();
+    if (this.selectingText) this.stopTextSelecting();
+    this.cancelComment(false);
+    if (this.drawingTool) this.stopDrawing();
+    this.element<HTMLElement>(".tool-dock").hidden = !this.token;
+    window.requestAnimationFrame(() => this.renderMarkers());
   }
 
   private renderIcons() {
@@ -319,6 +340,7 @@ class AnnoteWidget {
     this.element<HTMLFormElement>("[data-form='comment']").addEventListener("submit", (event) => this.sendComment(event));
     window.addEventListener("scroll", () => this.renderMarkers(), { passive: true });
     window.addEventListener("resize", () => this.renderMarkers());
+    window.addEventListener("hashchange", () => this.refreshPage());
     document.addEventListener("keydown", (event) => {
       const path = event.composedPath();
       const editable = path.some((node) => node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || (node instanceof HTMLElement && node.isContentEditable));
@@ -628,13 +650,14 @@ class AnnoteWidget {
 
   private renderReviewPanel() {
     const list = this.element<HTMLElement>(".feedback-list");
-    this.element<HTMLElement>(".panel-count").textContent = String(this.annotations.length);
+    const annotations = this.pageAnnotations;
+    this.element<HTMLElement>(".panel-count").textContent = String(annotations.length);
     const search = this.element<HTMLInputElement>("[data-review-search]");
     search.value = this.reviewQuery;
-    const visible = this.annotations.filter((annotation) => `${annotation.comment} ${annotation.anchor.label} ${annotation.anchor.text} ${annotation.anchor.quote || ""}`.toLowerCase().includes(this.reviewQuery));
+    const visible = annotations.filter((annotation) => `${annotation.comment} ${annotation.anchor.label} ${annotation.anchor.text} ${annotation.anchor.quote || ""}`.toLowerCase().includes(this.reviewQuery));
     list.innerHTML = visible.length
       ? visible.map((annotation) => {
-        const index = this.annotations.indexOf(annotation) + 1;
+        const index = annotations.indexOf(annotation) + 1;
         const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
         const context = annotation.anchor.kind === "text" ? annotation.anchor.quote || annotation.anchor.text : annotation.anchor.label;
         return `<article class="feedback-entry"><div class="feedback-head"><span class="feedback-number">${index}</span><span class="feedback-type">${this.escapeHtml(annotation.anchor.label)}</span><span class="feedback-time">${time}</span></div><button class="feedback-jump" data-action="jump-feedback" data-id="${annotation.id}"><span>${this.escapeHtml(annotation.comment)}</span><span class="feedback-context">${this.escapeHtml(context)}</span></button><div class="feedback-controls"><button class="feedback-edit" data-action="edit-feedback" data-id="${annotation.id}" aria-label="Edit feedback ${index}" title="Edit feedback"><i data-lucide="pencil"></i></button><button class="feedback-delete" data-action="delete-feedback" data-id="${annotation.id}" aria-label="Delete feedback ${index}" title="Delete feedback"><i data-lucide="trash-2"></i></button></div></article>`;
@@ -642,21 +665,20 @@ class AnnoteWidget {
       : `<p class="feedback-empty">${this.reviewQuery ? "No feedback matches that search." : "Add a point, a visual mark, or a text highlight to begin your review."}</p>`;
     this.renderIcons();
     this.root.querySelectorAll<HTMLButtonElement>("[data-action='jump-feedback']").forEach((button) => button.addEventListener("click", () => {
-      const annotation = this.annotations.find((entry) => entry.id === button.dataset.id);
+      const annotation = annotations.find((entry) => entry.id === button.dataset.id);
       if (annotation) this.focusFeedback(annotation);
     }));
     this.root.querySelectorAll<HTMLButtonElement>("[data-action='edit-feedback']").forEach((button) => button.addEventListener("click", () => {
-      const annotation = this.annotations.find((entry) => entry.id === button.dataset.id);
+      const annotation = annotations.find((entry) => entry.id === button.dataset.id);
       if (annotation) this.openComposer(annotation);
     }));
     this.root.querySelectorAll<HTMLButtonElement>("[data-action='delete-feedback']").forEach((button) => button.addEventListener("click", () => {
-      const annotation = this.annotations.find((entry) => entry.id === button.dataset.id);
+      const annotation = annotations.find((entry) => entry.id === button.dataset.id);
       if (annotation) this.deleteFeedback(annotation);
     }));
   }
 
   private focusFeedback(annotation: Annotation) {
-    history.replaceState(null, "", `#annote=${annotation.id}`);
     const anchored = document.querySelector(annotation.anchor.selector);
     anchored?.scrollIntoView({ behavior: "smooth", block: "center" });
     const marker = this.element<HTMLElement>(`[data-marker-id="${annotation.id}"]`);
@@ -723,22 +745,24 @@ class AnnoteWidget {
       this.renderMarkers();
       this.cancelComment(false);
       this.showReviewPanel();
-      this.showNotice(editing ? "Feedback updated" : `Feedback ${this.annotations.length} saved`);
+      this.showNotice(editing ? "Feedback updated" : "Feedback saved");
     } catch (caught) {
       error.textContent = caught instanceof Error ? caught.message : "Could not send feedback.";
       error.hidden = false;
     }
   }
 
-  private async loadAnnotations() {
+  private async loadAnnotations(focusId: string | null = null) {
     try {
       const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations`), { headers: { Authorization: `Bearer ${this.token}` } });
       if (!response.ok) return;
       this.annotations = await response.json();
       this.renderMarkers();
-      const focusId = this.hashParameter("annote");
-      const focused = this.annotations.find((annotation) => annotation.id === focusId);
-      if (focused) window.setTimeout(() => this.focusFeedback(focused), 0);
+      if (focusId) window.requestAnimationFrame(() => {
+        this.renderMarkers();
+        const focused = this.pageAnnotations.find((annotation) => annotation.id === focusId);
+        if (focused) this.focusFeedback(focused);
+      });
     } catch {
       // A feedback tool should never interfere with the website it is reviewing.
     }
@@ -747,13 +771,14 @@ class AnnoteWidget {
   private renderMarkers() {
     const markers = this.element<HTMLElement>(".markers");
     markers.replaceChildren();
+    const annotations = this.pageAnnotations;
     const count = this.element<HTMLElement>(".count");
-    count.textContent = String(this.annotations.length);
-    count.hidden = this.annotations.length === 0;
+    count.textContent = String(annotations.length);
+    count.hidden = annotations.length === 0;
     this.renderHighlights();
     this.renderVisuals();
     this.renderReviewPanel();
-    this.annotations.forEach((annotation, index) => {
+    annotations.forEach((annotation, index) => {
       const geometry = annotation.anchor.geometry;
       const anchored = annotation.anchor.kind === "text" || geometry ? null : document.querySelector(annotation.anchor.selector);
       const rect = anchored?.getBoundingClientRect();
@@ -786,7 +811,7 @@ class AnnoteWidget {
   private renderVisuals() {
     const layer = this.element<SVGSVGElement>(".visual-layer");
     layer.replaceChildren();
-    const geometries = this.annotations.map((annotation) => annotation.anchor.geometry).filter((geometry): geometry is AnnotationGeometry => Boolean(geometry));
+    const geometries = this.pageAnnotations.map((annotation) => annotation.anchor.geometry).filter((geometry): geometry is AnnotationGeometry => Boolean(geometry));
     if (this.draftGeometry) geometries.push(this.draftGeometry);
     if (this.selected?.geometry) geometries.push(this.selected.geometry);
     geometries.forEach((geometry) => {
@@ -833,7 +858,7 @@ class AnnoteWidget {
     const highlightConstructor = (globalThis as typeof globalThis & { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
     const registry = (CSS as typeof CSS & { highlights?: { set(name: string, highlight: unknown): void; delete(name: string): void } }).highlights;
     if (!highlightConstructor || !registry) return;
-    const ranges = this.annotations.flatMap((annotation) => {
+    const ranges = this.pageAnnotations.flatMap((annotation) => {
       if (annotation.anchor.kind !== "text" || !annotation.anchor.quote) return [];
       const root = document.querySelector(annotation.anchor.selector);
       const range = root ? textRangeFor(root, annotation.anchor.quote) : null;
