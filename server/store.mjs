@@ -62,6 +62,14 @@ export function createStore({ databasePath, legacyDataPath }) {
     );
 
     CREATE INDEX IF NOT EXISTS annotations_project_created ON annotations(project_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS sessions_expires_at ON sessions(expires_at);
   `);
 
   const projectCount = database.prepare("SELECT COUNT(*) AS count FROM projects").get().count;
@@ -106,7 +114,13 @@ export function createStore({ databasePath, legacyDataPath }) {
   const updateAnnotation = database.prepare("UPDATE annotations SET status = ?, updated_at = ? WHERE id = ?");
   const updateAnnotationComment = database.prepare("UPDATE annotations SET comment = ?, updated_at = ? WHERE id = ?");
   const deleteAnnotation = database.prepare("DELETE FROM annotations WHERE id = ?");
-  const sessions = new Map();
+  const insertSession = database.prepare("INSERT INTO sessions (token, project_id, expires_at) VALUES (?, ?, ?)");
+  const getSession = database.prepare("SELECT project_id AS projectId, expires_at AS expiresAt FROM sessions WHERE token = ? AND expires_at >= ?");
+  const deleteExpiredSessions = database.prepare("DELETE FROM sessions WHERE expires_at < ?");
+  const saveSession = database.transaction((token, session) => {
+    deleteExpiredSessions.run(Date.now());
+    insertSession.run(token, session.projectId, session.expiresAt);
+  });
 
   return {
     findProject(id) {
@@ -142,15 +156,10 @@ export function createStore({ databasePath, legacyDataPath }) {
       return deleteAnnotation.run(id).changes > 0;
     },
     createSession(token, session) {
-      sessions.set(token, session);
+      saveSession(token, session);
     },
     findSession(token) {
-      const session = sessions.get(token);
-      if (session?.expiresAt < Date.now()) {
-        sessions.delete(token);
-        return null;
-      }
-      return session || null;
+      return getSession.get(token, Date.now()) || null;
     },
   };
 }

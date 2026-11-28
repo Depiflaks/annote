@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS dependencies
 
 WORKDIR /app
 
@@ -8,6 +8,8 @@ RUN apt-get update \
 
 COPY package.json package-lock.json ./
 RUN npm_config_nodedir=/usr/local npm ci
+
+FROM dependencies AS build
 
 COPY . .
 RUN npm run build && npm prune --omit=dev

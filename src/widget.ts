@@ -1,6 +1,6 @@
 import { Check, Crosshair, LockKeyhole, MessageSquare, MousePointer2, Pencil, Send, Trash2, X, createElement } from "lucide";
 import type { Annotation } from "./types";
-import { pageAddress, previewFrom } from "./page";
+import { annotationPreviewUrl, pageAddress, previewFrom, webUrl } from "./page";
 import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
 
 const PICK_ELEMENT_LABEL = "Выберите элемент, к которому хотите оставить замечание";
@@ -15,7 +15,12 @@ const UNLOCK_ERROR_MESSAGE = "Не удалось открыть доступ к
 const SAVE_ERROR_MESSAGE = "Не удалось отправить замечание.";
 const DELETE_ERROR_MESSAGE = "Не удалось удалить замечание";
 
+const RESOLVED_FEEDBACK_LABEL = "Закрыто";
 const MARKER_OFFSET = 8;
+const PRESSED_ATTRIBUTE = "aria-pressed";
+const REVIEW_PANEL_SELECTOR = ".review-panel";
+const SELECT_ELEMENT_ACTION = "select-element";
+const OPEN_REVIEW_ACTION = "open-review";
 
 const PALETTE_PROPERTIES = {
   accent: "--annote-accent",
@@ -206,8 +211,8 @@ const WIDGET_INTERFACE = `
         .tool-divider { height: 1px; margin: 3px 4px; background: var(--annote-border, var(--annote-default-divider)); }
         .tool-button { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 5px; background: transparent; color: var(--annote-text-muted, var(--annote-default-muted-text)); }
         .tool-button:hover { background: var(--annote-surface-muted, #eaf5f0); color: var(--annote-accent, var(--annote-default-accent)); }
-        .tool-button.primary { background: var(--annote-accent, var(--annote-default-accent)); color: var(--annote-on-accent, var(--annote-default-white)); box-shadow: 0 4px 10px color-mix(in srgb, var(--annote-accent, var(--annote-default-accent)) 22%, transparent); }
-        .tool-button.primary:hover { background: var(--annote-accent-hover, var(--annote-default-accent-hover)); color: var(--annote-on-accent, var(--annote-default-white)); }
+        .tool-button[${PRESSED_ATTRIBUTE}="true"] { background: var(--annote-accent, var(--annote-default-accent)); color: var(--annote-on-accent, var(--annote-default-white)); box-shadow: 0 4px 10px color-mix(in srgb, var(--annote-accent, var(--annote-default-accent)) 22%, transparent); }
+        .tool-button[${PRESSED_ATTRIBUTE}="true"]:hover { background: var(--annote-accent-hover, var(--annote-default-accent-hover)); color: var(--annote-on-accent, var(--annote-default-white)); }
         .tool-button svg { width: 18px; height: 18px; }
         .tool-dock [data-tooltip]::after { right: 44px; }
         .review-actions { display: none; padding: 12px 16px; border-bottom: 1px solid var(--annote-border, var(--annote-default-separator)); }
@@ -269,13 +274,13 @@ const WIDGET_INTERFACE = `
           <form data-form="comment"><label for="annote-comment">Что нужно изменить?</label><textarea id="annote-comment" name="comment" maxlength="1200" required placeholder="Опишите, что нужно изменить…"></textarea><p class="error" hidden></p><div class="actions"><button class="text-button" type="button" data-action="cancel-comment">${CANCEL_LABEL}</button><button class="primary" type="submit"><i data-lucide="send"></i>Отправить</button></div></form>
         </section>
         <aside class="tool-dock" hidden aria-label="Инструменты разметки">
-          <button class="tool-button primary" data-action="select-element" data-tooltip="${SELECT_ELEMENT_LABEL}" aria-label="${SELECT_ELEMENT_LABEL}"><i data-lucide="mouse-pointer-2"></i></button>
+          <button class="tool-button" ${PRESSED_ATTRIBUTE}="false" data-action="${SELECT_ELEMENT_ACTION}" data-tooltip="${SELECT_ELEMENT_LABEL}" aria-label="${SELECT_ELEMENT_LABEL}"><i data-lucide="mouse-pointer-2"></i></button>
           <span class="tool-divider"></span>
-          <button class="tool-button" data-action="open-review" data-tooltip="${SHOW_FEEDBACK_LABEL}" aria-label="${SHOW_FEEDBACK_LABEL}"><i data-lucide="message-square"></i></button>
+          <button class="tool-button" ${PRESSED_ATTRIBUTE}="false" data-action="${OPEN_REVIEW_ACTION}" data-tooltip="${SHOW_FEEDBACK_LABEL}" aria-label="${SHOW_FEEDBACK_LABEL}"><i data-lucide="message-square"></i></button>
         </aside>
         <section class="review-panel" hidden aria-label="Ваши замечания">
           <header class="review-header"><div><p class="eyebrow">Проверка с клиентом</p><div class="review-title"><h2>Замечания</h2><span class="panel-count">0</span></div></div><button class="icon-button" data-action="close-review" aria-label="Закрыть панель замечаний" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></header>
-          <div class="review-actions"><button class="review-action primary" data-action="select-element"><i data-lucide="mouse-pointer-2"></i>${SELECT_ELEMENT_LABEL}</button></div>
+          <div class="review-actions"><button class="review-action primary" data-action="${SELECT_ELEMENT_ACTION}"><i data-lucide="mouse-pointer-2"></i>${SELECT_ELEMENT_LABEL}</button></div>
           <div class="review-search"><input type="search" data-review-search placeholder="${SEARCH_FEEDBACK_LABEL}" aria-label="${SEARCH_FEEDBACK_LABEL}" /></div>
           <div class="feedback-list"></div>
           <footer class="review-footer"><i data-lucide="check"></i><span>Ваши замечания видит команда проекта.</span></footer>
@@ -299,6 +304,7 @@ class AnnoteWidget {
   private readonly markers = new Map<Annotation, HTMLButtonElement>();
   private scrollFrame: number | null = null;
   private reviewQuery = "";
+  private pendingFocusId: string | null = null;
   private readonly highlightName: string;
   private readonly highlightStyle = document.createElement("style");
 
@@ -315,9 +321,9 @@ class AnnoteWidget {
     document.body.append(this.host);
     this.renderIcons();
     this.bind();
-    const focusId = this.adoptDashboardPreview();
+    this.pendingFocusId = this.adoptPreview();
     if (this.token) {
-      void this.loadAnnotations(focusId).then(() => this.showReviewPanel());
+      void this.loadAnnotations().then(() => this.showReviewPanel());
     }
     return this;
   }
@@ -328,13 +334,15 @@ class AnnoteWidget {
 
   private get pageAnnotations() {
     const current = pageAddress(window.location.href);
-    return this.annotations.filter(({ page }) => {
-      const address = pageAddress(page.url);
-      return address && address.origin === current?.origin && address.path === current.path;
-    });
+    return this.annotations.filter(({ page }) => this.isCurrentPage(page.url, current));
   }
 
-  private adoptDashboardPreview() {
+  private isCurrentPage(url: string, current = pageAddress(window.location.href)) {
+    const address = pageAddress(url);
+    return address && address.origin === current?.origin && address.path === current.path;
+  }
+
+  private adoptPreview() {
     const url = new URL(window.location.href);
     const preview = previewFrom(url);
     if (!preview) return null;
@@ -354,7 +362,12 @@ class AnnoteWidget {
     if (this.picking) this.stopPicking();
     this.cancelComment(false);
     this.element<HTMLElement>(".tool-dock").hidden = !this.token;
-    window.requestAnimationFrame(() => this.renderMarkers());
+    const focusId = this.adoptPreview();
+    if (focusId) this.pendingFocusId = focusId;
+    window.requestAnimationFrame(() => {
+      this.renderMarkers();
+      this.focusPendingFeedback();
+    });
   }
 
   private renderIcons() {
@@ -377,8 +390,8 @@ class AnnoteWidget {
       if (this.token) this.toggleReviewPanel();
       else this.showUnlock();
     });
-    this.root.querySelectorAll<HTMLButtonElement>("[data-action='select-element']").forEach((button) => button.addEventListener("click", () => this.startPicking()));
-    this.element<HTMLButtonElement>("[data-action='open-review']").addEventListener("click", () => this.showReviewPanel());
+    this.root.querySelectorAll<HTMLButtonElement>(`[data-action="${SELECT_ELEMENT_ACTION}"]`).forEach((button) => button.addEventListener("click", () => this.togglePicking()));
+    this.element<HTMLButtonElement>(`[data-action="${OPEN_REVIEW_ACTION}"]`).addEventListener("click", () => this.showReviewPanel());
     this.element<HTMLButtonElement>("[data-action='close-review']").addEventListener("click", () => this.hideReviewPanel());
     this.element<HTMLElement>(".review-header").addEventListener("pointerdown", (event) => this.startPanelDrag(event));
     this.element<HTMLInputElement>("[data-review-search]").addEventListener("input", (event) => {
@@ -407,7 +420,7 @@ class AnnoteWidget {
     if (!this.token) return;
     const key = event.key.toLowerCase();
     if (key === "a") this.toggleReviewPanel();
-    if (key === "p") this.startPicking();
+    if (key === "p" && !event.repeat) this.togglePicking();
   };
 
   private showUnlock() {
@@ -448,10 +461,16 @@ class AnnoteWidget {
     }
   }
 
+  private togglePicking() {
+    if (this.picking) this.stopPicking();
+    else this.startPicking();
+  }
+
   private startPicking() {
     this.cancelComment(false);
     this.hideReviewPanel();
     this.picking = true;
+    this.updateToolSelection();
     document.body.style.cursor = "crosshair";
     this.element<HTMLElement>(".pick-banner").hidden = false;
     document.addEventListener("pointermove", this.highlightTarget, true);
@@ -460,6 +479,7 @@ class AnnoteWidget {
 
   private stopPicking() {
     this.picking = false;
+    this.updateToolSelection();
     document.body.style.cursor = "";
     this.element<HTMLElement>(".pick-banner").hidden = true;
     this.element<HTMLElement>(".outline").style.display = "none";
@@ -469,7 +489,7 @@ class AnnoteWidget {
 
   private startPanelDrag(event: PointerEvent) {
     if (window.innerWidth <= 560 || (event.target as Element).closest("button")) return;
-    const panel = this.element<HTMLElement>(".review-panel");
+    const panel = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR);
     this.panelDrag = { startX: event.clientX, startY: event.clientY, offsetX: this.panelOffset.x, offsetY: this.panelOffset.y };
     panel.setPointerCapture?.(event.pointerId);
     document.addEventListener("pointermove", this.movePanel, true);
@@ -478,7 +498,7 @@ class AnnoteWidget {
 
   private movePanel = (event: PointerEvent) => {
     if (!this.panelDrag) return;
-    const panel = this.element<HTMLElement>(".review-panel");
+    const panel = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR);
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const baseLeft = window.innerWidth - width - 84;
@@ -554,15 +574,18 @@ class AnnoteWidget {
 
   private showReviewPanel() {
     if (!this.token) return;
+    if (this.picking) this.stopPicking();
     this.renderReviewPanel();
-    this.element<HTMLElement>(".review-panel").hidden = false;
+    this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden = false;
+    this.updateToolSelection();
     const dock = this.element<HTMLElement>(".tool-dock");
     dock.hidden = false;
     this.element<HTMLButtonElement>("[data-action='launcher']").hidden = true;
   }
 
   private hideReviewPanel() {
-    this.element<HTMLElement>(".review-panel").hidden = true;
+    this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden = true;
+    this.updateToolSelection();
     if (this.token) {
       const dock = this.element<HTMLElement>(".tool-dock");
       dock.hidden = false;
@@ -570,30 +593,29 @@ class AnnoteWidget {
     this.element<HTMLButtonElement>("[data-action='launcher']").hidden = Boolean(this.token);
   }
 
+  private updateToolSelection() {
+    const picker = this.element<HTMLButtonElement>(`.tool-button[data-action="${SELECT_ELEMENT_ACTION}"]`);
+    const review = this.element<HTMLButtonElement>(`.tool-button[data-action="${OPEN_REVIEW_ACTION}"]`);
+    picker.setAttribute(PRESSED_ATTRIBUTE, String(this.picking));
+    review.setAttribute(PRESSED_ATTRIBUTE, String(!this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden));
+  }
+
   private toggleReviewPanel() {
-    if (this.element<HTMLElement>(".review-panel").hidden) this.showReviewPanel();
+    if (this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden) this.showReviewPanel();
     else this.hideReviewPanel();
   }
 
   private renderReviewPanel() {
     const list = this.element<HTMLElement>(".feedback-list");
-    const annotations = this.pageAnnotations;
+    const annotations = this.annotations;
     this.element<HTMLElement>(".panel-count").textContent = String(annotations.length);
-    const search = this.element<HTMLInputElement>("[data-review-search]");
-    search.value = this.reviewQuery;
-    const visible = annotations.filter((annotation) => `${annotation.comment} ${annotationLabelInRussian(annotation.anchor)} ${annotationTextInRussian(annotation.anchor)} ${annotation.anchor.label} ${annotation.anchor.text} ${annotation.anchor.quote || ""}`.toLowerCase().includes(this.reviewQuery));
-    list.innerHTML = visible.length
-      ? visible.map((annotation) => {
-        const index = annotations.indexOf(annotation) + 1;
-        const time = new Intl.DateTimeFormat(RUSSIAN_LOCALE, { hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
-        const context = annotation.anchor.kind === "text" ? annotation.anchor.quote || annotation.anchor.text : annotationLabelInRussian(annotation.anchor);
-        return `<article class="feedback-entry"><div class="feedback-head"><span class="feedback-number">${index}</span><span class="feedback-type">${this.escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span class="feedback-time">${time}</span></div><button class="feedback-jump" data-action="jump-feedback" data-id="${annotation.id}"><span>${this.escapeHtml(annotation.comment)}</span><span class="feedback-context">${this.escapeHtml(context)}</span></button><div class="feedback-controls"><button class="feedback-edit" data-action="edit-feedback" data-id="${annotation.id}" aria-label="${EDIT_FEEDBACK_LABEL} ${index}" title="${EDIT_FEEDBACK_LABEL}"><i data-lucide="pencil"></i></button><button class="feedback-delete" data-action="delete-feedback" data-id="${annotation.id}" aria-label="${DELETE_FEEDBACK_LABEL} ${index}" title="${DELETE_FEEDBACK_LABEL}"><i data-lucide="trash-2"></i></button></div></article>`;
-      }).join("")
-      : `<p class="feedback-empty">${this.reviewQuery ? "По этому запросу замечаний нет." : "Чтобы оставить замечание, выберите элемент на странице."}</p>`;
+    this.element<HTMLInputElement>("[data-review-search]").value = this.reviewQuery;
+    const entries = annotations.map((annotation, index) => this.renderFeedbackEntry(annotation, index + 1)).join("");
+    list.innerHTML = entries || `<p class="feedback-empty">${this.reviewQuery ? "По этому запросу замечаний нет." : "Чтобы оставить замечание, выберите элемент на странице."}</p>`;
     this.renderIcons();
     this.root.querySelectorAll<HTMLButtonElement>("[data-action='jump-feedback']").forEach((button) => button.addEventListener("click", () => {
       const annotation = annotations.find((entry) => entry.id === button.dataset.id);
-      if (annotation) this.focusFeedback(annotation);
+      if (annotation) this.openFeedback(annotation);
     }));
     this.root.querySelectorAll<HTMLButtonElement>("[data-action='edit-feedback']").forEach((button) => button.addEventListener("click", () => {
       const annotation = annotations.find((entry) => entry.id === button.dataset.id);
@@ -603,6 +625,36 @@ class AnnoteWidget {
       const annotation = annotations.find((entry) => entry.id === button.dataset.id);
       if (annotation) this.deleteFeedback(annotation);
     }));
+  }
+
+  private renderFeedbackEntry(annotation: Annotation, index: number) {
+    const { anchor, page } = annotation;
+    const label = annotationLabelInRussian(anchor);
+    const context = anchor.kind === "text" ? anchor.quote || anchor.text : label;
+    const path = pageAddress(page.url)?.path || page.path;
+    const status = annotation.status === "resolved" ? RESOLVED_FEEDBACK_LABEL : "";
+    const searchable = [annotation.comment, label, annotationTextInRussian(anchor), anchor.label, anchor.text, anchor.quote, path, status];
+    if (!searchable.join(" ").toLowerCase().includes(this.reviewQuery)) return "";
+    const time = new Intl.DateTimeFormat(RUSSIAN_LOCALE, { hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
+    return `<article class="feedback-entry"><div class="feedback-head"><span class="feedback-number">${index}</span><span class="feedback-type">${this.escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span class="feedback-time">${time}</span></div><button class="feedback-jump" data-action="jump-feedback" data-id="${annotation.id}"><span>${this.escapeHtml(annotation.comment)}</span><span class="feedback-context">${this.escapeHtml(context)}</span><span class="feedback-context">${this.escapeHtml(path)}${status ? ` · ${status}` : ""}</span></button><div class="feedback-controls"><button class="feedback-edit" data-action="edit-feedback" data-id="${annotation.id}" aria-label="${EDIT_FEEDBACK_LABEL} ${index}" title="${EDIT_FEEDBACK_LABEL}"><i data-lucide="pencil"></i></button><button class="feedback-delete" data-action="delete-feedback" data-id="${annotation.id}" aria-label="${DELETE_FEEDBACK_LABEL} ${index}" title="${DELETE_FEEDBACK_LABEL}"><i data-lucide="trash-2"></i></button></div></article>`;
+  }
+
+  private openFeedback(annotation: Annotation) {
+    if (this.isCurrentPage(annotation.page.url)) {
+      this.focusFeedback(annotation);
+      return;
+    }
+    const url = webUrl(annotation.page.url);
+    if (!url) return;
+    window.location.assign(annotationPreviewUrl(url, annotation.id));
+  }
+
+  private focusPendingFeedback() {
+    if (!this.pendingFocusId) return;
+    const annotation = this.pageAnnotations.find(({ id }) => id === this.pendingFocusId);
+    if (!annotation) return;
+    this.pendingFocusId = null;
+    this.focusFeedback(annotation);
   }
 
   private focusFeedback(annotation: Annotation) {
@@ -685,17 +737,14 @@ class AnnoteWidget {
     });
   }
 
-  private async loadAnnotations(focusId: string | null = null) {
+  private async loadAnnotations() {
     try {
       const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations`), { headers: { Authorization: `Bearer ${this.token}` } });
       if (!response.ok) return;
-      this.annotations = await response.json();
+      const annotations: Annotation[] = await response.json();
+      this.annotations = annotations.reverse();
       this.renderMarkers();
-      if (focusId) window.requestAnimationFrame(() => {
-        this.renderMarkers();
-        const focused = this.pageAnnotations.find((annotation) => annotation.id === focusId);
-        if (focused) this.focusFeedback(focused);
-      });
+      window.requestAnimationFrame(() => this.focusPendingFeedback());
     } catch {
       // A feedback tool should never interfere with the website it is reviewing.
     }
@@ -729,13 +778,14 @@ class AnnoteWidget {
     const markers = this.element<HTMLElement>(".markers");
     markers.replaceChildren();
     this.markers.clear();
-    const annotations = this.pageAnnotations;
+    const current = pageAddress(window.location.href);
     const count = this.element<HTMLElement>(".count");
-    count.textContent = String(annotations.length);
-    count.hidden = annotations.length === 0;
+    count.textContent = String(this.annotations.length);
+    count.hidden = this.annotations.length === 0;
     this.renderHighlights();
     this.renderReviewPanel();
-    annotations.forEach((annotation, index) => {
+    for (const [index, annotation] of this.annotations.entries()) {
+      if (!this.isCurrentPage(annotation.page.url, current)) continue;
       const marker = document.createElement("button");
       marker.className = "marker";
       marker.textContent = String(index + 1);
@@ -744,7 +794,7 @@ class AnnoteWidget {
       marker.addEventListener("click", () => this.showMarker(annotation, marker));
       markers.append(marker);
       this.markers.set(annotation, marker);
-    });
+    }
   }
 
   private showMarker(annotation: Annotation, marker: HTMLElement) {
@@ -752,7 +802,7 @@ class AnnoteWidget {
     const rect = marker.getBoundingClientRect();
     card.innerHTML = `<strong>Замечания</strong><p></p>`;
     card.querySelector("p")!.textContent = annotation.anchor.kind === "text" ? `“${annotation.anchor.quote || annotation.anchor.text}” — ${annotation.comment}` : annotation.comment;
-    const railWidth = this.element<HTMLElement>(".review-panel").hidden ? 0 : 394;
+    const railWidth = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden ? 0 : 394;
     card.style.left = `${Math.max(16, Math.min(window.innerWidth - railWidth - 316, Math.max(16, rect.left - 258)))}px`;
     card.style.top = `${Math.max(16, rect.top + 32)}px`;
     card.hidden = !card.hidden;

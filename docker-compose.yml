@@ -1,19 +1,31 @@
 services:
   annote:
-    build: .
-    image: annote
+    build:
+      context: .
+      target: dependencies
+    image: annote-dev
     container_name: annote
+    init: true
+    command: ["node", "--watch", "server.mjs"]
     ports:
       - "0.0.0.0:${ANNOTE_PORT:-8787}:3000"
     environment:
       ANNOTE_ADMIN_KEY: ${ANNOTE_ADMIN_KEY:?Set ANNOTE_ADMIN_KEY before starting Annote}
       ANNOTE_DATABASE_PATH: /data/annote.db
+      ANNOTE_DEV: "1"
+      PORT: "3000"
     volumes:
+      - .:/app:ro
+      - /app/node_modules
       - annote-data:/data
+    tmpfs:
+      - /app/dist
     restart: unless-stopped
 
 volumes:
   annote-data:
+    external: true
+    name: annote_annote-data
 
 networks:
   default:

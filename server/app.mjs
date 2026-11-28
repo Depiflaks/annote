@@ -139,7 +139,7 @@ export function createApiApp({ store, adminKey }) {
   app.get("/api/reviews/:reviewId/annotations", async (request, response) => {
     const project = await store.findProject(request.params.reviewId);
     if (!project || !(await sessionFor(request, project.id))) return response.status(401).json({ error: "Review session required." });
-    response.json(await store.listAnnotations(project.id, true));
+    response.json(await store.listAnnotations(project.id));
   });
 
   app.post("/api/reviews/:reviewId/annotations", async (request, response) => {

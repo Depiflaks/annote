@@ -2,4 +2,5 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+docker volume create annote_annote-data >/dev/null
 exec docker compose --env-file .env up -d "$@"

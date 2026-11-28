@@ -1,6 +1,6 @@
 import { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Pencil, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
 import type { Annotation, Project } from "./types";
-import { pageAddress, previewFrom } from "./page";
+import { annotationPreviewUrl, pageAddress, webUrl } from "./page";
 import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
 import "./style.css";
 
@@ -276,7 +276,7 @@ function renderSetupView(project: Project) {
 function annotationRow(annotation: Annotation, number: number) {
   const date = new Intl.DateTimeFormat(RUSSIAN_LOCALE, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
   const resolved = annotation.status === "resolved";
-  const pageUrl = externalUrl(annotation.page.url);
+  const pageUrl = webUrl(annotation.page.url)?.href || "";
   const pagePath = pageAddress(pageUrl)?.path || annotation.page.path || "/";
   return `<article class="feedback-row ${resolved ? "is-resolved" : ""}">
     <div class="feedback-index">${number}</div>
@@ -291,15 +291,6 @@ function emptyState() {
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]!);
-}
-
-function externalUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
-  } catch {
-    return "";
-  }
 }
 
 async function copySnippet(project: Project) {
@@ -326,13 +317,7 @@ async function openAnnotationPreview(annotationId: string, pageUrl: string) {
   const preview = window.open("", "_blank");
   try {
     const session = await request<{ token: string }>(`/api/projects/${activeProject.id}/preview-session`, { method: "POST" });
-    const destination = new URL(pageUrl);
-    const hash = previewFrom(destination)?.hash ?? destination.hash;
-    destination.hash = new URLSearchParams({
-      annote: annotationId,
-      "annote-token": session.token,
-      "annote-route": hash,
-    }).toString();
+    const destination = annotationPreviewUrl(new URL(pageUrl), annotationId, session.token);
     if (preview) preview.location.replace(destination.toString());
     else window.open(destination.toString(), "_blank", "noopener");
   } catch (caught) {
