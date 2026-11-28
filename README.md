@@ -1,23 +1,7 @@
 # Annote
 
-## Configure `.env`
+Copy `.env.example` to `.env` if needed. Set `ANNOTE_ADMIN_KEY` to a long random value and use it to sign in to the dashboard.
 
-If `.env` does not exist, create it from the template:
+Run `./bin/annote-up` and open `http://localhost:8787/`. From another device, use the server IP. Set `ANNOTE_PORT` in `.env` to change the port.
 
-```bash
-cp .env.example .env
-```
-
-Set `ANNOTE_ADMIN_KEY` to a long random value. Use this key to sign in to the dashboard. Set `ANNOTE_PORT` to the desired host port. The default is `8787`.
-
-## Run with Docker
-
-From the repository root, run:
-
-```bash
-bin/annote-up
-```
-
-Open `http://localhost:8787/` locally, substituting your port if you changed `ANNOTE_PORT`.
-
-Use `bin/annote-build` to build the image and `bin/annote-down` to stop and remove the container. Annote stores `/data/annote.db` in a named Docker volume.
+Use `./bin/annote-down` to stop the service. The `annote-data` Docker volume stores the database.
