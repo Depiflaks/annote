@@ -150,6 +150,9 @@ export function createApiApp({ store, adminKey }) {
       return response.status(400).json({ error: "Comments need between 2 and 1200 characters." });
     }
     if (!body.anchor?.selector || !body.page?.url) return response.status(400).json({ error: "An annotation target is required." });
+    if (body.anchor.geometry != null || body.anchor.quote != null || (body.anchor.kind != null && body.anchor.kind !== "element")) {
+      return response.status(400).json({ error: "Select an HTML element to leave feedback." });
+    }
     const annotation = {
       id: crypto.randomUUID(),
       projectId: project.id,

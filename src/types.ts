@@ -1,15 +1,6 @@
 export type AnnotationStatus = "open" | "resolved";
 export type AnnotationKind = "element" | "text" | "pin" | "rectangle" | "circle" | "freehand";
 
-export interface AnnotationGeometry {
-  type: "rectangle" | "circle" | "freehand";
-  x: number;
-  y: number;
-  width?: number;
-  height?: number;
-  points?: Array<{ x: number; y: number }>;
-}
-
 export interface Annotation {
   id: string;
   projectId: string;
@@ -24,7 +15,7 @@ export interface Annotation {
     position: { x: number; y: number };
     kind?: AnnotationKind;
     quote?: string;
-    geometry?: AnnotationGeometry;
+    geometry?: { x: number; y: number };
   };
   page: {
     url: string;
