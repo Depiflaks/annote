@@ -8,7 +8,17 @@ Docker Compose runs Annote in development mode. Vite updates the dashboard in th
 
 To enable this mode on an existing container, or after changing dependencies, run `./bin/annote-up --build --renew-anon-volumes`. The default `docker build` target produces the production image.
 
-Use `./bin/annote-down` to stop the service. The startup script creates the external Docker volume `annote_annote-data` if needed and reuses it on subsequent runs. The volume holds the SQLite database, including projects, annotations, and review sessions. Rebuilds and `docker compose down -v` preserve it. If you start Compose directly on a new Docker host, first run `docker volume create annote_annote-data`. When using `docker run`, mount a persistent volume at `/data`.
+Use `./bin/annote-down` to stop the service. The startup script creates the external Docker volume `annote_annote-data` if needed and reuses it on subsequent runs. The volume holds the SQLite database, including project settings, users, annotations, and review sessions. Rebuilds and `docker compose down -v` preserve it. If you start Compose directly on a new Docker host, first run `docker volume create annote_annote-data`. When using `docker run`, mount a persistent volume at `/data`.
+
+## Project and reviewer access
+
+Set up the project once in the dashboard with a name, review ID, and the allowed site origins. Open **Установка** to copy the embed script and add reviewers under **Пользователи**. For each reviewer, enter a name and a unique personal code of at least 8 characters. Share the code with its reviewer, who enters it in the widget on the reviewed site.
+
+In **Установка → Пользователи**, open a reviewer's row to see their personal code again. The dashboard key is required to retrieve it. Reviewer codes created with this feature are stored in readable form. Earlier codes were stored only as hashes and cannot be displayed.
+
+Annote attributes each new annotation to the signed-in reviewer. Reviewers can edit and delete their own annotations. The dashboard can moderate all annotations in the active project.
+
+When upgrading an installation with multiple projects, Annote uses the most recently created project and keeps the saved data for the other projects. Create personal codes for reviewers after upgrading. Earlier annotations without an author appear as **Автор не указан**.
 
 ## Widget palette
 

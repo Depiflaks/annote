@@ -1,7 +1,14 @@
 export type AnnotationStatus = "open" | "resolved";
 export type AnnotationKind = "element" | "text" | "pin" | "rectangle" | "circle" | "freehand";
 
+export interface Reviewer {
+  id: string;
+  name: string;
+}
+
 export interface Annotation {
+  author?: Reviewer;
+  canEdit?: boolean;
   id: string;
   projectId: string;
   comment: string;
@@ -29,5 +36,4 @@ export interface Project {
   name: string;
   allowedOrigins: string[];
   createdAt: string;
-  annotationCount: number;
 }

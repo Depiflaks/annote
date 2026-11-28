@@ -1,4 +1,36 @@
 const prefix = "annote:v1:";
+const projectsKey = `${prefix}projects`;
+const createProjectScript = `
+  if redis.call("ZCARD", KEYS[1]) > 0 then return 0 end
+  redis.call("SET", KEYS[2], ARGV[1])
+  redis.call("ZADD", KEYS[1], ARGV[2], ARGV[3])
+  return 1
+`;
+
+const createAnnotationScript = `
+  redis.call("SET", KEYS[1], ARGV[1])
+  redis.call("ZADD", KEYS[2], ARGV[2], ARGV[3])
+  return 1
+`;
+const updateAnnotationScript = `
+  local value = redis.call("GET", KEYS[1])
+  if not value then return nil end
+  local annotation = cjson.decode(value)
+  annotation[ARGV[1]] = ARGV[2]
+  annotation.updatedAt = ARGV[3]
+  local updated = cjson.encode(annotation)
+  redis.call("SET", KEYS[1], updated)
+  return updated
+`;
+const deleteAnnotationScript = `
+  if redis.call("DEL", KEYS[1]) == 0 then return 0 end
+  redis.call("ZREM", KEYS[2], ARGV[1])
+  return 1
+`;
+
+function reviewersKey(projectId) {
+  return `${projectKey(projectId)}:reviewers`;
+}
 
 function projectKey(id) {
   return `${prefix}project:${id}`;
@@ -16,6 +48,10 @@ function parse(value) {
   if (!value) return null;
   if (typeof value === "string") return JSON.parse(value);
   return value;
+}
+
+function publicReviewer({ id, name }) {
+  return { id, name };
 }
 
 export function createUpstashStore() {
@@ -53,64 +89,65 @@ export function createUpstashStore() {
     return entries.map(parse).filter(Boolean);
   }
 
+  async function changeAnnotation(id, field, value, updatedAt) {
+    return parse(await command("EVAL", updateAnnotationScript, 1, annotationKey(id), field, value, updatedAt));
+  }
+
+  async function reviewerRecords(projectId) {
+    const entries = await command("HVALS", reviewersKey(projectId));
+    return entries.map(parse);
+  }
+
   return {
-    async findProject(id) {
-      return parse(await command("GET", projectKey(id)));
-    },
-    async listProjects() {
-      const ids = await command("ZRANGE", `${prefix}projects`, 0, -1, "REV");
-      const entries = await Promise.all((Array.isArray(ids) ? ids : []).map((id) => command("GET", projectKey(id))));
-      return Promise.all(entries.map(async (entry) => {
-        const project = parse(entry);
-        if (!project) return null;
-        const annotations = await annotationsFor(project.id, false);
-        return { ...project, annotationCount: annotations.filter((annotation) => annotation.status === "open").length };
-      })).then((projects) => projects.filter(Boolean));
+    async findActiveProject() {
+      const [id] = await command("ZREVRANGE", projectsKey, 0, 0);
+      return id ? parse(await command("GET", projectKey(id))) : null;
     },
     async createProject(project) {
-      await Promise.all([
-        command("SET", projectKey(project.id), JSON.stringify(project)),
-        command("ZADD", `${prefix}projects`, new Date(project.createdAt).getTime(), project.id),
-      ]);
-      return project;
+      const created = await command(
+        "EVAL", createProjectScript, 2, projectsKey, projectKey(project.id),
+        JSON.stringify(project), Date.parse(project.createdAt), project.id,
+      );
+      return created ? project : null;
     },
-    async updateProject(project) {
-      await command("SET", projectKey(project.id), JSON.stringify(project));
-      return project;
+    async listReviewers(projectId) {
+      return (await reviewerRecords(projectId)).map(publicReviewer).sort((left, right) => left.name.localeCompare(right.name));
+    },
+    async findReviewer(projectId, codeHash) {
+      const reviewer = parse(await command("HGET", reviewersKey(projectId), codeHash));
+      return reviewer ? publicReviewer(reviewer) : null;
+    },
+    async findReviewerCode(projectId, reviewerId) {
+      const reviewer = (await reviewerRecords(projectId)).find(({ id }) => id === reviewerId);
+      return reviewer ? { code: reviewer.code ?? null } : null;
+    },
+    async createReviewer(projectId, reviewer, codeHash, code) {
+      return Boolean(await command("HSETNX", reviewersKey(projectId), codeHash, JSON.stringify({ ...reviewer, code })));
+    },
+    async findAnnotation(id) {
+      return parse(await command("GET", annotationKey(id)));
     },
     async listAnnotations(projectId, openOnly = false) {
       const annotations = await annotationsFor(projectId, !openOnly);
       return openOnly ? annotations.filter((annotation) => annotation.status === "open") : annotations;
     },
     async createAnnotation(annotation) {
-      await Promise.all([
-        command("SET", annotationKey(annotation.id), JSON.stringify(annotation)),
-        command("ZADD", annotationIndexKey(annotation.projectId), new Date(annotation.createdAt).getTime(), annotation.id),
-      ]);
+      await command(
+        "EVAL", createAnnotationScript, 2, annotationKey(annotation.id), annotationIndexKey(annotation.projectId),
+        JSON.stringify(annotation), Date.parse(annotation.createdAt), annotation.id,
+      );
       return annotation;
     },
-    async updateAnnotation(id, status, updatedAt) {
-      const annotation = parse(await command("GET", annotationKey(id)));
-      if (!annotation) return null;
-      const updated = { ...annotation, status, updatedAt };
-      await command("SET", annotationKey(id), JSON.stringify(updated));
-      return updated;
+    updateAnnotation(id, status, updatedAt) {
+      return changeAnnotation(id, "status", status, updatedAt);
     },
-    async updateAnnotationComment(id, comment, updatedAt) {
-      const annotation = parse(await command("GET", annotationKey(id)));
-      if (!annotation) return null;
-      const updated = { ...annotation, comment, updatedAt };
-      await command("SET", annotationKey(id), JSON.stringify(updated));
-      return updated;
+    updateAnnotationComment(id, comment, updatedAt) {
+      return changeAnnotation(id, "comment", comment, updatedAt);
     },
     async deleteAnnotation(id) {
-      const annotation = parse(await command("GET", annotationKey(id)));
+      const annotation = await this.findAnnotation(id);
       if (!annotation) return false;
-      await Promise.all([
-        command("DEL", annotationKey(id)),
-        command("ZREM", annotationIndexKey(annotation.projectId), id),
-      ]);
-      return true;
+      return Boolean(await command("EVAL", deleteAnnotationScript, 2, annotationKey(id), annotationIndexKey(annotation.projectId), id));
     },
     async createSession(token, session, ttlSeconds) {
       await command("SET", `${prefix}session:${token}`, JSON.stringify(session), "EX", ttlSeconds);

@@ -1,12 +1,17 @@
-import { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Pencil, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
-import type { Annotation, Project } from "./types";
+import { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
+import type { Annotation, Project, Reviewer } from "./types";
 import { annotationPreviewUrl, pageAddress, webUrl } from "./page";
-import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
+import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, UNKNOWN_AUTHOR_LABEL, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
 import "./style.css";
 
 const SELF_HOSTED_LABEL = "На вашем сервере";
-const PROJECT_SETTINGS_LABEL = "Настройки проекта";
-const NEW_PROJECT_LABEL = "Новый проект";
+const NEW_PROJECT_LABEL = "Настроить проект";
+const ADD_REVIEWER_LABEL = "Добавить пользователя";
+const MAX_NAME_LENGTH = 120;
+const MAX_CODE_LENGTH = 120;
+const MIN_CODE_LENGTH = 8;
+const PROJECTS_PATH = "/api/projects";
+const JSON_HEADERS = { "Content-Type": "application/json" };
 const COPY_SNIPPET_LABEL = "Скопировать код";
 const REVIEW_ID_LABEL = "Идентификатор проверки";
 const PROJECT_NAME_LABEL = "Название проекта";
@@ -21,7 +26,6 @@ const apiBase = window.location.port === "5173" ? "http://127.0.0.1:8787" : wind
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let dashboardKey = sessionStorage.getItem("annote-dashboard-key") || "";
 let activeProject: Project | null = null;
-let activeProjectId = sessionStorage.getItem("annote-active-project") || "";
 type DashboardView = "feedback" | "setup";
 
 class ApiError extends Error {
@@ -31,7 +35,7 @@ class ApiError extends Error {
 }
 
 function iconify() {
-  createIcons({ icons: { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Pencil, Plus, RotateCcw, Settings2, Trash2, X }, attrs: { "stroke-width": 2 } });
+  createIcons({ icons: { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X }, attrs: { "stroke-width": 2 } });
 }
 
 async function request<T>(pathname: string, init: RequestInit = {}) {
@@ -92,7 +96,7 @@ function activeView(): DashboardView {
   return window.location.hash === "#setup" ? "setup" : "feedback";
 }
 
-function renderDashboard(project: Project, projects: Project[], annotations: Annotation[]) {
+function renderDashboard(project: Project, annotations: Annotation[], reviewers: Reviewer[]) {
   const open = annotations.filter((annotation) => annotation.status === "open");
   const resolved = annotations.filter((annotation) => annotation.status === "resolved");
   const view = activeView();
@@ -105,30 +109,25 @@ function renderDashboard(project: Project, projects: Project[], annotations: Ann
       </aside>
       <main class="workspace">
         <header class="topbar">
-          <div class="project-heading"><p class="eyebrow">Проверка с клиентом</p><label class="project-select" for="project-selector"><span>Проект</span><select id="project-selector">${projects.map((entry) => `<option value="${escapeHtml(entry.id)}" ${entry.id === project.id ? "selected" : ""}>${escapeHtml(entry.name)}</option>`).join("")}</select></label></div>
-          <div class="top-actions"><button class="icon-action" id="edit-project" title="${PROJECT_SETTINGS_LABEL}" aria-label="${PROJECT_SETTINGS_LABEL}"><i data-lucide="pencil"></i></button><button class="button secondary icon-text" id="new-project"><i data-lucide="plus"></i>${NEW_PROJECT_LABEL}</button>${view === "setup" ? `<button class="button primary icon-text" id="copy-snippet">${COPY_SNIPPET_CONTENT}</button>` : ""}</div>
+          <div class="project-heading"><p class="eyebrow">Проект</p><h1>${escapeHtml(project.name)}</h1></div>
+          <div class="top-actions">${view === "setup" ? `<button class="button primary icon-text" id="copy-snippet">${COPY_SNIPPET_CONTENT}</button>` : ""}</div>
         </header>
         <section class="review-strip" aria-label="Доступ к проверке">
           <div><span class="strip-label">${REVIEW_ID_LABEL}</span><code>${project.id}</code></div>
-          <div><span class="strip-label">Доступ клиента</span><strong>Требуется код</strong></div>
+          <div><span class="strip-label">Доступ клиента</span><strong>Персональный код</strong></div>
           <div><span class="strip-label">Разрешённые сайты</span><strong>${project.allowedOrigins.length}</strong></div>
         </section>
-        ${view === "feedback" ? renderFeedbackView(annotations, open, resolved) : renderSetupView(project)}
+        ${view === "feedback" ? renderFeedbackView(annotations, open, resolved) : renderSetupView(project, reviewers)}
       </main>
-      ${renderCreateProjectDialog()}
-      ${renderProjectSettingsDialog(project)}
     </div>`;
   iconify();
+  bindDashboard(project);
+}
+
+function bindDashboard(project: Project) {
   app.querySelector<HTMLButtonElement>("#copy-snippet")?.addEventListener("click", () => copySnippet(project));
-  app.querySelector<HTMLSelectElement>("#project-selector")!.addEventListener("change", (event) => {
-    activeProjectId = (event.currentTarget as HTMLSelectElement).value;
-    sessionStorage.setItem("annote-active-project", activeProjectId);
-    loadDashboard();
-  });
-  app.querySelector<HTMLButtonElement>("#new-project")!.addEventListener("click", openCreateProjectDialog);
-  app.querySelector<HTMLButtonElement>("#edit-project")!.addEventListener("click", openProjectSettingsDialog);
-  bindCreateProjectDialog();
-  bindProjectSettingsDialog(project);
+  bindReviewerCodes(project);
+  app.querySelector<HTMLFormElement>("#reviewer-form")?.addEventListener("submit", (event) => submitReviewer(event, project));
   app.querySelectorAll<HTMLButtonElement>("[data-status]").forEach((button) => button.addEventListener("click", () => updateStatus(button.dataset.id!, button.dataset.status as Annotation["status"])));
   app.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteAnnotation(button.dataset.delete!)));
   app.querySelectorAll<HTMLButtonElement>("[data-open-preview]").forEach((button) => button.addEventListener("click", () => openAnnotationPreview(button.dataset.openPreview!, button.dataset.pageUrl!)));
@@ -143,10 +142,10 @@ function renderEmptyDashboard() {
       </aside>
       <main class="workspace">
         <header class="topbar">
-          <div><p class="eyebrow">Проверки с клиентами</p><h1>Начните первую проверку</h1></div>
+          <div><h1>Настройка проекта</h1></div>
           <div class="top-actions"><button class="button primary icon-text" id="new-project"><i data-lucide="plus"></i>${NEW_PROJECT_LABEL}</button></div>
         </header>
-        <section class="first-project" aria-labelledby="first-project-title"><span class="empty-icon"><i data-lucide="message-square"></i></span><div><h2 id="first-project-title">Собирайте замечания в одном месте</h2><p>Создайте проект, укажите адрес сайта для проверки и добавьте на сайт скрипт Annote.</p><button class="button secondary icon-text" id="first-project-action"><i data-lucide="plus"></i>Создать первый проект</button></div></section>
+        <section class="first-project" aria-labelledby="first-project-title"><span class="empty-icon"><i data-lucide="message-square"></i></span><div><h2 id="first-project-title">Собирайте замечания в одном месте</h2><p>Создайте проект, укажите адрес сайта для проверки и добавьте на сайт скрипт Annote.</p><button class="button secondary icon-text" id="first-project-action"><i data-lucide="plus"></i>${NEW_PROJECT_LABEL}</button></div></section>
       </main>
       ${renderCreateProjectDialog()}
     </div>`;
@@ -160,24 +159,10 @@ function renderCreateProjectDialog() {
   return `<dialog class="project-dialog" id="project-dialog" aria-labelledby="project-dialog-title">
     <form id="create-project-form">
       <div class="dialog-head"><div><p class="eyebrow">Новая проверка с клиентом</p><h2 id="project-dialog-title">Создание проекта</h2></div><button class="icon-action" type="button" id="close-project-dialog" aria-label="${CLOSE_LABEL}" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div>
-      <div class="form-grid"><label for="project-name">${PROJECT_NAME_LABEL}<input id="project-name" name="name" maxlength="120" required placeholder="Обновление сайта Acme" /></label><label for="project-id">${REVIEW_ID_LABEL}<input id="project-id" name="id" pattern="[a-z0-9][a-z0-9-]{2,62}" maxlength="63" required placeholder="acme-website-refresh" /><span class="field-hint">От 3 до 63 символов. Используйте строчные латинские буквы, цифры и дефисы.</span></label></div>
-      <label for="project-code">Код проверки<input id="project-code" name="reviewCode" type="password" minlength="8" maxlength="120" required autocomplete="new-password" placeholder="Передайте код клиенту лично" /></label>
+      <div class="form-grid"><label for="project-name">${PROJECT_NAME_LABEL}<input id="project-name" name="name" maxlength="${MAX_NAME_LENGTH}" required placeholder="Обновление сайта Acme" /></label><label for="project-id">${REVIEW_ID_LABEL}<input id="project-id" name="id" pattern="[a-z0-9][a-z0-9-]{2,62}" maxlength="63" required placeholder="acme-website-refresh" /><span class="field-hint">От 3 до 63 символов. Используйте строчные латинские буквы, цифры и дефисы.</span></label></div>
       <label for="project-origins">${ALLOWED_ORIGINS_LABEL}<textarea id="project-origins" name="origins" rows="3" required placeholder="https://preview.acme.com&#10;https://staging.acme.com"></textarea><span class="field-hint">${ALLOWED_ORIGINS_HINT}</span></label>
       <p class="form-error" id="project-form-error" hidden></p>
       <div class="dialog-actions"><button class="button secondary" type="button" id="cancel-project-dialog">${CANCEL_LABEL}</button><button class="button primary icon-text" type="submit"><i data-lucide="plus"></i>Создать проект</button></div>
-    </form>
-  </dialog>`;
-}
-
-function renderProjectSettingsDialog(project: Project) {
-  return `<dialog class="project-dialog" id="project-settings-dialog" aria-labelledby="project-settings-title">
-    <form id="project-settings-form">
-      <div class="dialog-head"><div><p class="eyebrow">${PROJECT_SETTINGS_LABEL}</p><h2 id="project-settings-title">Настройки проекта «${escapeHtml(project.name)}»</h2></div><button class="icon-action" type="button" id="close-project-settings" aria-label="${CLOSE_LABEL}" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div>
-      <label for="settings-project-id">${REVIEW_ID_LABEL}<input id="settings-project-id" value="${escapeHtml(project.id)}" readonly /></label>
-      <div class="form-grid"><label for="settings-project-name">${PROJECT_NAME_LABEL}<input id="settings-project-name" name="name" maxlength="120" required value="${escapeHtml(project.name)}" /></label><label for="settings-project-code">Новый код проверки<input id="settings-project-code" name="reviewCode" type="password" minlength="8" maxlength="120" autocomplete="new-password" placeholder="Оставьте пустым, чтобы сохранить текущий код" /></label></div>
-      <label for="settings-project-origins">${ALLOWED_ORIGINS_LABEL}<textarea id="settings-project-origins" name="origins" rows="3" required>${escapeHtml(project.allowedOrigins.join("\n"))}</textarea><span class="field-hint">${ALLOWED_ORIGINS_HINT}</span></label>
-      <p class="form-error" id="project-settings-error" hidden></p>
-      <div class="dialog-actions"><button class="button secondary" type="button" id="cancel-project-settings">${CANCEL_LABEL}</button><button class="button primary icon-text" type="submit"><i data-lucide="check"></i>Сохранить изменения</button></div>
     </form>
   </dialog>`;
 }
@@ -207,59 +192,50 @@ function bindCreateProjectDialog() {
     id.dataset.edited = "true";
     id.value = slugify(id.value);
   });
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const error = app.querySelector<HTMLElement>("#project-form-error")!;
-    const submit = form.querySelector<HTMLButtonElement>("button[type='submit']")!;
-    const values = new FormData(form);
-    const allowedOrigins = String(values.get("origins") || "").split(/\n|,/).map((origin) => origin.trim()).filter(Boolean);
-    error.hidden = true;
-    submit.disabled = true;
-    try {
-      const created = await request<Project>("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: values.get("name"), id: values.get("id"), reviewCode: values.get("reviewCode"), allowedOrigins }) });
-      activeProjectId = created.id;
-      sessionStorage.setItem("annote-active-project", activeProjectId);
-      dialog.close();
-      if (window.location.hash === "#setup") await loadDashboard();
-      else window.location.hash = "#setup";
-    } catch (caught) {
-      error.textContent = caught instanceof ApiError ? caught.message : "Не удалось создать проект.";
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-    }
-  });
+  form.addEventListener("submit", (event) => submitProject(event, dialog));
 }
 
-function openProjectSettingsDialog() {
-  app.querySelector<HTMLDialogElement>("#project-settings-dialog")!.showModal();
+async function submitProject(event: SubmitEvent, dialog: HTMLDialogElement) {
+  event.preventDefault();
+  const form = event.currentTarget as HTMLFormElement;
+  const values = new FormData(form);
+  const allowedOrigins = String(values.get("origins") || "").split(/\n|,/).map((origin) => origin.trim()).filter(Boolean);
+  const body = JSON.stringify({ name: values.get("name"), id: values.get("id"), allowedOrigins });
+  await submitDashboardForm(form, async () => {
+    await request<Project>(PROJECTS_PATH, { method: "POST", headers: JSON_HEADERS, body });
+    dialog.close();
+    if (window.location.hash === "#setup") await loadDashboard();
+    else window.location.hash = "#setup";
+  }, "Не удалось создать проект.");
 }
 
-function bindProjectSettingsDialog(project: Project) {
-  const dialog = app.querySelector<HTMLDialogElement>("#project-settings-dialog")!;
-  const form = app.querySelector<HTMLFormElement>("#project-settings-form")!;
-  const close = () => dialog.close();
-  app.querySelector<HTMLButtonElement>("#close-project-settings")!.addEventListener("click", close);
-  app.querySelector<HTMLButtonElement>("#cancel-project-settings")!.addEventListener("click", close);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const error = app.querySelector<HTMLElement>("#project-settings-error")!;
-    const submit = form.querySelector<HTMLButtonElement>("button[type='submit']")!;
-    const values = new FormData(form);
-    const allowedOrigins = String(values.get("origins") || "").split(/\n|,/).map((origin) => origin.trim()).filter(Boolean);
-    error.hidden = true;
-    submit.disabled = true;
-    try {
-      await request<Project>(`/api/projects/${project.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: values.get("name"), reviewCode: values.get("reviewCode"), allowedOrigins }) });
-      dialog.close();
-      await loadDashboard();
-    } catch (caught) {
-      error.textContent = caught instanceof ApiError ? caught.message : "Не удалось обновить проект.";
-      error.hidden = false;
-    } finally {
-      submit.disabled = false;
-    }
-  });
+async function submitDashboardForm(form: HTMLFormElement, save: () => Promise<void>, errorMessage: string) {
+  const error = form.querySelector<HTMLElement>(".form-error")!;
+  const submit = form.querySelector<HTMLButtonElement>("button[type='submit']")!;
+  error.hidden = true;
+  submit.disabled = true;
+  try {
+    await save();
+  } catch (caught) {
+    error.textContent = caught instanceof ApiError ? caught.message : errorMessage;
+    error.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function reviewersPath(project: Project) {
+  return `${PROJECTS_PATH}/${project.id}/reviewers`;
+}
+
+async function submitReviewer(event: SubmitEvent, project: Project) {
+  event.preventDefault();
+  const form = event.currentTarget as HTMLFormElement;
+  const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+  await submitDashboardForm(form, async () => {
+    await request<Reviewer>(reviewersPath(project), { method: "POST", headers: JSON_HEADERS, body });
+    await loadDashboard();
+  }, "Не удалось добавить пользователя.");
 }
 
 function renderFeedbackView(annotations: Annotation[], open: Annotation[], resolved: Annotation[]) {
@@ -269,8 +245,49 @@ function renderFeedbackView(annotations: Annotation[], open: Annotation[], resol
     </section>`;
 }
 
-function renderSetupView(project: Project) {
-  return `<section class="setup-section"><div><p class="eyebrow">Подключение виджета</p><h2>Скрипт для любого сайта</h2><p>Загрузите виджет с сервера Annote и передайте ему идентификатор проверки. Виджет работает на любой странице, которая поддерживает JavaScript, включая статические сайты, CMS, React и Laravel.</p></div><pre><code>${escapeHtml(embedSnippet(project))}</code></pre></section>`;
+function renderSetupView(project: Project, reviewers: Reviewer[]) {
+  return `<section class="setup-section"><div><p class="eyebrow">Подключение виджета</p><h2>Скрипт для любого сайта</h2><p>Загрузите виджет с сервера Annote и передайте ему идентификатор проверки. Виджет работает на любой странице, которая поддерживает JavaScript, включая статические сайты, CMS, React и Laravel.</p></div><pre><code>${escapeHtml(embedSnippet(project))}</code></pre></section>${renderReviewers(reviewers)}`;
+}
+
+function bindReviewerCodes(project: Project) {
+  app.querySelectorAll<HTMLDetailsElement>("[data-reviewer-id]").forEach((details) => {
+    details.addEventListener("toggle", () => showReviewerCode(project, details));
+  });
+}
+
+async function showReviewerCode(project: Project, details: HTMLDetailsElement) {
+  const output = details.querySelector("output")!;
+  output.textContent = "";
+  if (!details.open) return;
+
+  output.textContent = "Загрузка…";
+  const query = new URLSearchParams({ reviewerId: details.dataset.reviewerId! });
+  try {
+    const { code } = await request<{ code: string | null }>(`${reviewersPath(project)}?${query}`);
+    if (details.open) output.textContent = code ?? "Исходный код не был сохранён.";
+  } catch (caught) {
+    if (details.open) output.textContent = caught instanceof ApiError ? caught.message : "Не удалось загрузить код.";
+  }
+}
+
+function renderReviewer({ id, name }: Reviewer) {
+  return `<li><details data-reviewer-id="${escapeHtml(id)}">
+    <summary>${escapeHtml(name)} <span class="reviewer-code-label">· Показать код</span></summary>
+    <output class="reviewer-code" aria-live="polite"></output>
+  </details></li>`;
+}
+
+function renderReviewers(reviewers: Reviewer[]) {
+  return `<section class="setup-section reviewers-section" aria-labelledby="reviewers-title">
+    <div><h2 id="reviewers-title">Пользователи</h2><p>Пользователь вводит свой код в виджете на проверяемом сайте. Его имя будет отображаться у замечаний.</p>
+    ${reviewers.length ? `<ul class="reviewer-list">${reviewers.map(renderReviewer).join("")}</ul>` : "<p>Пользователей пока нет.</p>"}</div>
+    <form id="reviewer-form">
+      <label>Имя<input name="name" maxlength="${MAX_NAME_LENGTH}" required /></label>
+      <label>Персональный код<input name="code" type="password" minlength="${MIN_CODE_LENGTH}" maxlength="${MAX_CODE_LENGTH}" required autocomplete="new-password" /></label>
+      <p class="form-error" role="alert" hidden></p>
+      <button class="button primary icon-text" type="submit"><i data-lucide="plus"></i>${ADD_REVIEWER_LABEL}</button>
+    </form>
+  </section>`;
 }
 
 function annotationRow(annotation: Annotation, number: number) {
@@ -280,7 +297,7 @@ function annotationRow(annotation: Annotation, number: number) {
   const pagePath = pageAddress(pageUrl)?.path || annotation.page.path || "/";
   return `<article class="feedback-row ${resolved ? "is-resolved" : ""}">
     <div class="feedback-index">${number}</div>
-    <div class="feedback-body"><div class="feedback-meta"><span class="element-tag">${escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span>${date}</span>${resolved ? "<span class=\"resolved-label\">Закрыто</span>" : ""}</div><p>${escapeHtml(annotation.comment)}</p><span class="feedback-context"><span>${escapeHtml(annotation.anchor.quote || annotationTextInRussian(annotation.anchor) || "Выбранный элемент")}</span><span>Страница ${escapeHtml(pagePath)}</span></span></div>
+    <div class="feedback-body"><div class="feedback-meta"><span class="element-tag">${escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span>${escapeHtml(annotation.author?.name ?? UNKNOWN_AUTHOR_LABEL)}</span><span>${date}</span>${resolved ? "<span class=\"resolved-label\">Закрыто</span>" : ""}</div><p>${escapeHtml(annotation.comment)}</p><span class="feedback-context"><span>${escapeHtml(annotation.anchor.quote || annotationTextInRussian(annotation.anchor) || "Выбранный элемент")}</span><span>Страница ${escapeHtml(pagePath)}</span></span></div>
     <div class="feedback-actions">${pageUrl ? `<button class="icon-action" data-open-preview="${annotation.id}" data-page-url="${escapeHtml(pageUrl)}" title="${OPEN_ANNOTATION_LABEL}" aria-label="${OPEN_ANNOTATION_LABEL}"><i data-lucide="external-link"></i></button>` : ""}${resolved ? `<button class="icon-action" data-id="${annotation.id}" data-status="open" title="${REOPEN_FEEDBACK_LABEL}" aria-label="${REOPEN_FEEDBACK_LABEL}"><i data-lucide="rotate-ccw"></i></button>` : `<button class="icon-action success" data-id="${annotation.id}" data-status="resolved" title="${RESOLVE_FEEDBACK_LABEL}" aria-label="${RESOLVE_FEEDBACK_LABEL}"><i data-lucide="check"></i></button>`}<button class="icon-action danger" data-delete="${annotation.id}" title="${DELETE_FEEDBACK_LABEL}" aria-label="${DELETE_FEEDBACK_LABEL}"><i data-lucide="trash-2"></i></button></div>
   </article>`;
 }
@@ -316,7 +333,7 @@ async function openAnnotationPreview(annotationId: string, pageUrl: string) {
   if (!activeProject) return;
   const preview = window.open("", "_blank");
   try {
-    const session = await request<{ token: string }>(`/api/projects/${activeProject.id}/preview-session`, { method: "POST" });
+    const session = await request<{ token: string }>(`${PROJECTS_PATH}/${activeProject.id}/preview-session`, { method: "POST" });
     const destination = annotationPreviewUrl(new URL(pageUrl), annotationId, session.token);
     if (preview) preview.location.replace(destination.toString());
     else window.open(destination.toString(), "_blank", "noopener");
@@ -328,18 +345,14 @@ async function openAnnotationPreview(annotationId: string, pageUrl: string) {
 
 async function loadDashboard() {
   try {
-    const projects = await request<Project[]>("/api/projects");
-    activeProject = projects.find((project) => project.id === activeProjectId) || projects[0] || null;
-    if (!activeProject) {
-      activeProjectId = "";
-      sessionStorage.removeItem("annote-active-project");
-      renderEmptyDashboard();
-      return;
-    }
-    activeProjectId = activeProject.id;
-    sessionStorage.setItem("annote-active-project", activeProjectId);
-    const annotations = await request<Annotation[]>(`/api/projects/${activeProject.id}/annotations`);
-    renderDashboard(activeProject, projects, annotations);
+    const [project] = await request<Project[]>(PROJECTS_PATH);
+    activeProject = project ?? null;
+    if (!project) return renderEmptyDashboard();
+    const [annotations, reviewers] = await Promise.all([
+      request<Annotation[]>(`${PROJECTS_PATH}/${project.id}/annotations`),
+      request<Reviewer[]>(reviewersPath(project)),
+    ]);
+    renderDashboard(project, annotations, reviewers);
   } catch (caught) {
     if (caught instanceof ApiError && caught.status === 401) {
       sessionStorage.removeItem("annote-dashboard-key");

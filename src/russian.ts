@@ -1,5 +1,6 @@
 import type { Annotation } from "./types";
 
+export const UNKNOWN_AUTHOR_LABEL = "Автор не указан";
 export const RUSSIAN_LOCALE = "ru-RU";
 export const CLOSE_LABEL = "Закрыть";
 export const CANCEL_LABEL = "Отмена";
@@ -16,10 +17,13 @@ const apiMessages = new Map<string, string>([
   ["Project IDs use lowercase letters, numbers, and hyphens.", "В идентификаторе проекта допустимы строчные латинские буквы, цифры и дефисы."],
   ["Project names need between 2 and 120 characters.", "Название проекта должно содержать от 2 до 120 символов."],
   ["Review codes need between 8 and 120 characters.", "Код проверки должен содержать от 8 до 120 символов."],
-  ["New review codes need between 8 and 120 characters.", "Новый код проверки должен содержать от 8 до 120 символов."],
+  ["Reviewer names need between 1 and 120 characters.", "Имя пользователя должно содержать от 1 до 120 символов."],
+  ["That reviewer code is already in use.", "Этот код уже используется."],
+  ["Reviewer key required.", "Введите персональный код пользователя."],
+  ["The page must belong to an allowed site.", "Замечания можно оставлять на разрешённых сайтах проекта."],
   ["Add at least one client site origin.", "Добавьте хотя бы один адрес сайта клиента."],
   ["Dashboard key required.", "Введите действительный ключ панели."],
-  ["That project ID already exists.", "Проект с таким идентификатором уже существует."],
+  ["A project is already configured.", "Проект уже настроен."],
   ["Project not found.", "Проект не найден."],
   ["Review not found.", "Проверка не найдена."],
   ["That review code is not right.", "Неверный код проверки."],

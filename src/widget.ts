@@ -1,7 +1,7 @@
 import { Check, Crosshair, LockKeyhole, MessageSquare, MousePointer2, Pencil, Send, Trash2, X, createElement } from "lucide";
 import type { Annotation } from "./types";
 import { annotationPreviewUrl, pageAddress, previewFrom, webUrl } from "./page";
-import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
+import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, UNKNOWN_AUTHOR_LABEL, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
 
 const PICK_ELEMENT_LABEL = "Выберите элемент, к которому хотите оставить замечание";
 const OPEN_FEEDBACK_LABEL = "Открыть замечания";
@@ -17,8 +17,12 @@ const DELETE_ERROR_MESSAGE = "Не удалось удалить замечан�
 
 const RESOLVED_FEEDBACK_LABEL = "Закрыто";
 const MARKER_OFFSET = 8;
+const MARKER_INTERSECTION_THRESHOLD = 0.000001;
 const PRESSED_ATTRIBUTE = "aria-pressed";
 const REVIEW_PANEL_SELECTOR = ".review-panel";
+const CAN_COMMENT_HEADER = "X-Annote-Can-Comment";
+const SWITCH_REVIEWER_ACTION = "switch-reviewer";
+const SWITCH_REVIEWER_LABEL = "Сменить код";
 const SELECT_ELEMENT_ACTION = "select-element";
 const OPEN_REVIEW_ACTION = "open-review";
 
@@ -39,6 +43,14 @@ const PALETTE_PROPERTIES = {
   dangerSurface: "--annote-danger-surface",
 } as const;
 
+const ANNOTE_TARGET_SELECTOR = "[data-annote-id]";
+const DEFAULT_MARKER_COLOR = "#ef6b50";
+const SELECTED_FEEDBACK_COLOR = "#6941c6";
+const MARKER_CARD_SELECTOR = ".marker-card";
+const MARKER_CARD_GAP = 8;
+const MARKER_CARD_VIEWPORT_MARGIN = 16;
+const MARKER_CARD_MIN_HEIGHT = 48;
+const TARGET_HIGHLIGHT_WIDTH = 3;
 const DEFAULT_HIGHLIGHT_COLOR = "rgba(255, 214, 94, .72)";
 
 export type AnnotePalette = Partial<Record<keyof typeof PALETTE_PROPERTIES | "highlight", string>>;
@@ -48,6 +60,7 @@ export interface AnnoteOptions {
   apiBase: string;
   buttonLabel?: string;
   palette?: AnnotePalette;
+  revealTarget?: (anchor: Annotation["anchor"]) => string | undefined;
 }
 
 interface SelectedTarget {
@@ -63,7 +76,7 @@ function escapeSelector(value: string) {
 }
 
 function selectorFor(element: Element) {
-  const identified = element.closest("[data-annote-id]") as HTMLElement | null;
+  const identified = element.closest(ANNOTE_TARGET_SELECTOR) as HTMLElement | null;
   if (identified?.dataset.annoteId) return `[data-annote-id="${escapeSelector(identified.dataset.annoteId)}"]`;
   if ((element as HTMLElement).id) return `#${CSS.escape((element as HTMLElement).id)}`;
 
@@ -162,7 +175,7 @@ const WIDGET_INTERFACE = `
           --annote-default-divider: #e2e8e4;
           --annote-default-separator: #dce4df;
           --annote-default-hover-surface: #eaf1ed;
-          --annote-default-marker: #ef6b50;
+          --annote-default-marker: ${DEFAULT_MARKER_COLOR};
         }
         .layer { position: fixed; z-index: 2147483647; inset: 0; pointer-events: none; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--annote-text, var(--annote-default-ink)); }
         button, input, textarea { font: inherit; }
@@ -177,6 +190,8 @@ const WIDGET_INTERFACE = `
         [data-tooltip]:hover::after { opacity: 1; }
         .outline { position: fixed; display: none; border: 2px solid var(--annote-accent, var(--annote-default-accent)); background: color-mix(in srgb, var(--annote-accent, var(--annote-default-accent)) 8%, transparent); border-radius: 3px; pointer-events: none; }
         .composer, .unlock, .notice { position: fixed; right: 22px; bottom: 82px; width: min(360px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--annote-border, var(--annote-default-panel-border)); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 18px 46px rgba(23,33,31,.18); pointer-events: auto; }
+        .unlock { z-index: 1; }
+        button[hidden] { display: none; }
         .composer[hidden], .unlock[hidden], .notice[hidden], .review-panel[hidden], .tool-dock[hidden] { display: none; }
         .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
         h2 { margin: 0; font-size: 15px; letter-spacing: 0; }
@@ -203,6 +218,7 @@ const WIDGET_INTERFACE = `
         @keyframes annote-panel-in { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: translateX(0); } }
         .review-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 17px 16px 13px; border-bottom: 1px solid var(--annote-border, var(--annote-default-divider)); cursor: grab; user-select: none; }
         .review-header:active { cursor: grabbing; }
+        .review-header-actions { display: flex; align-items: center; gap: 4px; }
         .eyebrow { margin: 0 0 5px; color: var(--annote-accent, var(--annote-default-accent)); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
         .review-title { display: flex; align-items: center; gap: 8px; }
         .review-title h2 { font-size: 16px; }
@@ -243,8 +259,10 @@ const WIDGET_INTERFACE = `
         .review-footer svg { width: 14px; height: 14px; color: var(--annote-accent, var(--annote-default-accent)); flex: 0 0 auto; }
         .composer { right: 84px; bottom: 22px; width: min(396px, calc(100vw - 96px)); padding: 18px; }
         .marker { position: fixed; width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; background: var(--annote-marker, var(--annote-default-marker)); color: var(--annote-on-marker, var(--annote-default-white)); box-shadow: 0 5px 12px rgba(104,36,21,.28); font-size: 12px; font-weight: 800; pointer-events: auto; }
+        .marker[${PRESSED_ATTRIBUTE}="true"] { background: ${SELECTED_FEEDBACK_COLOR}; color: var(--annote-default-white); }
+        .marker[hidden] { display: none; }
         .marker:hover { transform: scale(1.08); }
-        .marker-card { position: fixed; width: min(300px, calc(100vw - 32px)); padding: 14px; border: 1px solid var(--annote-border, var(--annote-default-panel-border)); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 18px 46px rgba(23,33,31,.18); pointer-events: auto; }
+        .marker-card { position: fixed; width: min(300px, calc(100vw - ${2 * MARKER_CARD_VIEWPORT_MARGIN}px)); padding: 14px; border: 1px solid var(--annote-border, var(--annote-default-panel-border)); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 18px 46px rgba(23,33,31,.18); pointer-events: auto; overflow: auto; overflow-wrap: anywhere; }
         .marker-card[hidden] { display: none; }
         .marker-card p { margin: 7px 0 0; color: var(--annote-text, var(--annote-default-body-text)); font-size: 13px; line-height: 1.45; }
         .pick-banner { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 10px 13px; border-radius: 5px; background: var(--annote-launcher, var(--annote-default-ink)); color: var(--annote-on-launcher, var(--annote-default-white)); box-shadow: 0 10px 24px rgba(23,33,31,.2); font-size: 13px; font-weight: 700; pointer-events: none; }
@@ -256,6 +274,7 @@ const WIDGET_INTERFACE = `
           .review-panel, .composer { top: 0; right: 0; bottom: auto; width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
           .tool-dock { display: none; }
           .review-actions { display: grid; }
+          .layer:has(.review-panel[hidden]):has(.composer[hidden]):has(.pick-banner[hidden]) .launcher[hidden] { display: grid; }
           .review-header { padding-top: max(20px, env(safe-area-inset-top)); }
         }
       </style>
@@ -265,8 +284,8 @@ const WIDGET_INTERFACE = `
         <button class="launcher" data-action="launcher" data-tooltip="${OPEN_FEEDBACK_LABEL}" aria-label="${OPEN_FEEDBACK_LABEL}"><i data-lucide="message-square"></i><span class="count" hidden></span></button>
         <section class="unlock" hidden aria-label="Доступ к замечаниям">
           <div class="panel-top"><h2>Оставить замечание</h2><button class="icon-button" data-action="close-unlock" aria-label="${CLOSE_LABEL}" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div>
-          <p class="hint">Введите код проверки, который вам передала команда.</p>
-          <form data-form="unlock"><label for="annote-code">Код проверки</label><input id="annote-code" name="code" autocomplete="one-time-code" required /><p class="error" hidden></p><div class="actions"><button class="primary" type="submit"><i data-lucide="lock-keyhole"></i>Продолжить</button></div></form>
+          <p class="hint">Введите персональный код, который вам передал администратор.</p>
+          <form data-form="unlock"><label for="annote-code">Персональный код</label><input id="annote-code" name="code" type="password" autocomplete="one-time-code" required /><p class="error" hidden></p><div class="actions"><button class="primary" type="submit"><i data-lucide="lock-keyhole"></i>Продолжить</button></div></form>
         </section>
         <section class="composer" hidden aria-label="${NEW_FEEDBACK_LABEL}">
           <div class="panel-top"><h2>${NEW_FEEDBACK_LABEL}</h2><button class="icon-button" data-action="cancel-comment" aria-label="Отменить добавление замечания" title="${CANCEL_LABEL}"><i data-lucide="x"></i></button></div>
@@ -279,7 +298,7 @@ const WIDGET_INTERFACE = `
           <button class="tool-button" ${PRESSED_ATTRIBUTE}="false" data-action="${OPEN_REVIEW_ACTION}" data-tooltip="${SHOW_FEEDBACK_LABEL}" aria-label="${SHOW_FEEDBACK_LABEL}"><i data-lucide="message-square"></i></button>
         </aside>
         <section class="review-panel" hidden aria-label="Ваши замечания">
-          <header class="review-header"><div><p class="eyebrow">Проверка с клиентом</p><div class="review-title"><h2>Замечания</h2><span class="panel-count">0</span></div></div><button class="icon-button" data-action="close-review" aria-label="Закрыть панель замечаний" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></header>
+          <header class="review-header"><div><p class="eyebrow">Проверка с клиентом</p><div class="review-title"><h2>Замечания</h2><span class="panel-count">0</span></div></div><div class="review-header-actions"><button class="text-button" data-action="${SWITCH_REVIEWER_ACTION}">${SWITCH_REVIEWER_LABEL}</button><button class="icon-button" data-action="close-review" aria-label="Закрыть панель замечаний" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div></header>
           <div class="review-actions"><button class="review-action primary" data-action="${SELECT_ELEMENT_ACTION}"><i data-lucide="mouse-pointer-2"></i>${SELECT_ELEMENT_LABEL}</button></div>
           <div class="review-search"><input type="search" data-review-search placeholder="${SEARCH_FEEDBACK_LABEL}" aria-label="${SEARCH_FEEDBACK_LABEL}" /></div>
           <div class="feedback-list"></div>
@@ -290,6 +309,31 @@ const WIDGET_INTERFACE = `
         <div class="markers"></div>
       </div>
     `;
+
+function markerTarget(anchor: Annotation["anchor"]) {
+  if (!anchor.selector) return null;
+  try {
+    return document.querySelector(anchor.selector);
+  } catch {
+    return null;
+  }
+}
+
+function targetIsVisible(target: Element) {
+  if (target.checkVisibility) {
+    return target.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true });
+  }
+  if (!target.getClientRects().length || getComputedStyle(target).visibility !== "visible") return false;
+  for (let ancestor: Element | null = target; ancestor; ancestor = ancestor.parentElement) {
+    if (Number(getComputedStyle(ancestor).opacity) === 0) return false;
+  }
+  return true;
+}
+
+function rectIntersectsViewport(rect: DOMRect) {
+  return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0
+    && rect.left < window.innerWidth && rect.top < window.innerHeight;
+}
 
 class AnnoteWidget {
   private readonly host = document.createElement("div");
@@ -302,9 +346,23 @@ class AnnoteWidget {
   private editingAnnotation: Annotation | null = null;
   private annotations: Annotation[] = [];
   private readonly markers = new Map<Annotation, HTMLButtonElement>();
-  private scrollFrame: number | null = null;
+  private markerFrame: number | null = null;
+  private pageRefreshFrame: number | null = null;
+  private readonly revealedSelectors = new WeakMap<Annotation["anchor"], string>();
+  private observedTargets = new Set<Element>();
+  private readonly targetIntersections = new WeakMap<Element, boolean>();
+  private selectedFeedbackId: string | null = null;
+  private readonly targetObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      this.targetIntersections.set(entry.target, entry.isIntersecting && entry.intersectionRatio >= MARKER_INTERSECTION_THRESHOLD);
+    }
+    this.scheduleMarkerUpdate();
+  }, { threshold: MARKER_INTERSECTION_THRESHOLD });
   private reviewQuery = "";
+  private canComment = false;
   private pendingFocusId: string | null = null;
+  private highlightedBlock: Element | null = null;
+  private targetHighlight?: Animation;
   private readonly highlightName: string;
   private readonly highlightStyle = document.createElement("style");
 
@@ -323,7 +381,8 @@ class AnnoteWidget {
     this.bind();
     this.pendingFocusId = this.adoptPreview();
     if (this.token) {
-      void this.loadAnnotations().then(() => this.showReviewPanel());
+      this.hideReviewPanel();
+      void this.loadAnnotations();
     }
     return this;
   }
@@ -358,13 +417,15 @@ class AnnoteWidget {
   }
 
   private refreshPage() {
-    this.element<HTMLElement>(".marker-card").hidden = true;
+    this.closeMarkerCard();
     if (this.picking) this.stopPicking();
     this.cancelComment(false);
     this.element<HTMLElement>(".tool-dock").hidden = !this.token;
     const focusId = this.adoptPreview();
     if (focusId) this.pendingFocusId = focusId;
-    window.requestAnimationFrame(() => {
+    if (this.pageRefreshFrame !== null) return;
+    this.pageRefreshFrame = window.requestAnimationFrame(() => {
+      this.pageRefreshFrame = null;
       this.renderMarkers();
       this.focusPendingFeedback();
     });
@@ -391,6 +452,7 @@ class AnnoteWidget {
       else this.showUnlock();
     });
     this.root.querySelectorAll<HTMLButtonElement>(`[data-action="${SELECT_ELEMENT_ACTION}"]`).forEach((button) => button.addEventListener("click", () => this.togglePicking()));
+    this.element<HTMLButtonElement>(`[data-action="${SWITCH_REVIEWER_ACTION}"]`).addEventListener("click", () => this.showUnlock());
     this.element<HTMLButtonElement>(`[data-action="${OPEN_REVIEW_ACTION}"]`).addEventListener("click", () => this.showReviewPanel());
     this.element<HTMLButtonElement>("[data-action='close-review']").addEventListener("click", () => this.hideReviewPanel());
     this.element<HTMLElement>(".review-header").addEventListener("pointerdown", (event) => this.startPanelDrag(event));
@@ -402,10 +464,21 @@ class AnnoteWidget {
     this.root.querySelectorAll("[data-action='cancel-comment']").forEach((button) => button.addEventListener("click", () => this.cancelComment()));
     this.element<HTMLFormElement>("[data-form='unlock']").addEventListener("submit", (event) => this.unlock(event));
     this.element<HTMLFormElement>("[data-form='comment']").addEventListener("submit", (event) => this.sendComment(event));
-    window.addEventListener("scroll", this.scheduleScrollUpdate, { capture: true, passive: true });
-    window.addEventListener("resize", () => this.renderMarkers());
+    window.addEventListener("scroll", this.scheduleMarkerUpdate, { capture: true, passive: true });
+    window.addEventListener("resize", this.scheduleMarkerUpdate);
+    this.watchTargetChanges();
     window.addEventListener("hashchange", () => this.refreshPage());
     document.addEventListener("keydown", this.handleShortcut);
+  }
+
+  private watchTargetChanges() {
+    const observer = new MutationObserver((records) => {
+      if (this.markers.size && records.some(({ target }) => !this.host.contains(target))) this.scheduleMarkerUpdate();
+    });
+    observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    document.addEventListener("toggle", this.scheduleMarkerUpdate, true);
+    document.addEventListener("transitionend", this.scheduleMarkerUpdate);
+    document.addEventListener("animationend", this.scheduleMarkerUpdate);
   }
 
   private handleShortcut = (event: KeyboardEvent) => {
@@ -414,6 +487,7 @@ class AnnoteWidget {
     if (editable || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
       if (this.picking) this.stopPicking();
+      else if (this.selectedFeedbackId !== null) this.closeMarkerCard();
       else this.cancelComment();
       return;
     }
@@ -436,20 +510,20 @@ class AnnoteWidget {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const code = new FormData(form).get("code");
+    const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    if (submit.disabled) return;
+    submit.disabled = true;
     const error = form.querySelector<HTMLElement>(".error")!;
     error.hidden = true;
     try {
-      const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/unlock`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
+      const response = await this.unlockWithCode(code);
       const payload = await response.json();
       if (!response.ok) {
         error.textContent = apiErrorInRussian(payload.error, UNLOCK_ERROR_MESSAGE);
         error.hidden = false;
         return;
       }
+      form.reset();
       this.token = payload.token;
       sessionStorage.setItem(this.sessionKey(), this.token);
       this.hideUnlock();
@@ -458,10 +532,21 @@ class AnnoteWidget {
     } catch {
       error.textContent = UNLOCK_ERROR_MESSAGE;
       error.hidden = false;
+    } finally {
+      submit.disabled = false;
     }
   }
 
+  private unlockWithCode(code: FormDataEntryValue | null) {
+    return fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/unlock`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+  }
+
   private togglePicking() {
+    if (!this.canComment) return;
     if (this.picking) this.stopPicking();
     else this.startPicking();
   }
@@ -581,6 +666,7 @@ class AnnoteWidget {
     const dock = this.element<HTMLElement>(".tool-dock");
     dock.hidden = false;
     this.element<HTMLButtonElement>("[data-action='launcher']").hidden = true;
+    this.scheduleMarkerUpdate();
   }
 
   private hideReviewPanel() {
@@ -591,11 +677,15 @@ class AnnoteWidget {
       dock.hidden = false;
     }
     this.element<HTMLButtonElement>("[data-action='launcher']").hidden = Boolean(this.token);
+    this.scheduleMarkerUpdate();
   }
 
   private updateToolSelection() {
     const picker = this.element<HTMLButtonElement>(`.tool-button[data-action="${SELECT_ELEMENT_ACTION}"]`);
     const review = this.element<HTMLButtonElement>(`.tool-button[data-action="${OPEN_REVIEW_ACTION}"]`);
+    this.root.querySelectorAll<HTMLButtonElement>(`[data-action="${SELECT_ELEMENT_ACTION}"]`).forEach((button) => {
+      button.hidden = !this.canComment;
+    });
     picker.setAttribute(PRESSED_ATTRIBUTE, String(this.picking));
     review.setAttribute(PRESSED_ATTRIBUTE, String(!this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden));
   }
@@ -633,10 +723,16 @@ class AnnoteWidget {
     const context = anchor.kind === "text" ? anchor.quote || anchor.text : label;
     const path = pageAddress(page.url)?.path || page.path;
     const status = annotation.status === "resolved" ? RESOLVED_FEEDBACK_LABEL : "";
-    const searchable = [annotation.comment, label, annotationTextInRussian(anchor), anchor.label, anchor.text, anchor.quote, path, status];
+    const author = annotation.author?.name ?? UNKNOWN_AUTHOR_LABEL;
+    const searchable = [annotation.comment, author, label, annotationTextInRussian(anchor), anchor.label, anchor.text, anchor.quote, path, status];
     if (!searchable.join(" ").toLowerCase().includes(this.reviewQuery)) return "";
     const time = new Intl.DateTimeFormat(RUSSIAN_LOCALE, { hour: "numeric", minute: "2-digit" }).format(new Date(annotation.createdAt));
-    return `<article class="feedback-entry"><div class="feedback-head"><span class="feedback-number">${index}</span><span class="feedback-type">${this.escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span class="feedback-time">${time}</span></div><button class="feedback-jump" data-action="jump-feedback" data-id="${annotation.id}"><span>${this.escapeHtml(annotation.comment)}</span><span class="feedback-context">${this.escapeHtml(context)}</span><span class="feedback-context">${this.escapeHtml(path)}${status ? ` · ${status}` : ""}</span></button><div class="feedback-controls"><button class="feedback-edit" data-action="edit-feedback" data-id="${annotation.id}" aria-label="${EDIT_FEEDBACK_LABEL} ${index}" title="${EDIT_FEEDBACK_LABEL}"><i data-lucide="pencil"></i></button><button class="feedback-delete" data-action="delete-feedback" data-id="${annotation.id}" aria-label="${DELETE_FEEDBACK_LABEL} ${index}" title="${DELETE_FEEDBACK_LABEL}"><i data-lucide="trash-2"></i></button></div></article>`;
+    return `<article class="feedback-entry"><div class="feedback-head"><span class="feedback-number">${index}</span><span class="feedback-type">${this.escapeHtml(annotationLabelInRussian(annotation.anchor))}</span><span class="feedback-time">${time}</span></div><button class="feedback-jump" data-action="jump-feedback" data-id="${annotation.id}"><span>${this.escapeHtml(annotation.comment)}</span><span class="feedback-context">${this.escapeHtml(context)}</span><span class="feedback-context">${this.escapeHtml(author)} · ${this.escapeHtml(path)}${status ? ` · ${status}` : ""}</span></button>${this.renderFeedbackControls(annotation, index)}</article>`;
+  }
+
+  private renderFeedbackControls(annotation: Annotation, index: number) {
+    if (!annotation.canEdit) return "";
+    return `<div class="feedback-controls"><button class="feedback-edit" data-action="edit-feedback" data-id="${annotation.id}" aria-label="${EDIT_FEEDBACK_LABEL} ${index}" title="${EDIT_FEEDBACK_LABEL}"><i data-lucide="pencil"></i></button><button class="feedback-delete" data-action="delete-feedback" data-id="${annotation.id}" aria-label="${DELETE_FEEDBACK_LABEL} ${index}" title="${DELETE_FEEDBACK_LABEL}"><i data-lucide="trash-2"></i></button></div>`;
   }
 
   private openFeedback(annotation: Annotation) {
@@ -650,24 +746,37 @@ class AnnoteWidget {
   }
 
   private focusPendingFeedback() {
-    if (!this.pendingFocusId) return;
+    if (this.pageRefreshFrame !== null || !this.pendingFocusId) return;
     const annotation = this.pageAnnotations.find(({ id }) => id === this.pendingFocusId);
     if (!annotation) return;
     this.pendingFocusId = null;
     this.focusFeedback(annotation);
   }
 
+  private resolvedTarget(anchor: Annotation["anchor"]) {
+    const selector = this.revealedSelectors.get(anchor);
+    return markerTarget(selector ? { ...anchor, selector } : anchor);
+  }
+
   private focusFeedback(annotation: Annotation) {
+    if (this.selectedFeedbackId === annotation.id) return this.closeMarkerCard();
     const { anchor } = annotation;
+    const selector = this.options.revealTarget?.(anchor);
+    if (selector) {
+      this.revealedSelectors.set(anchor, selector);
+      this.renderHighlights();
+    }
+    const target = this.resolvedTarget(anchor);
     if (anchor.geometry) {
       window.scrollTo({ left: anchor.geometry.x, top: anchor.geometry.y - window.innerHeight / 2, behavior: "instant" });
     } else {
-      document.querySelector(anchor.selector)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      target?.scrollIntoView({
+        behavior: selector ? "instant" : "smooth",
+        block: "center",
+        inline: selector ? "center" : "nearest",
+      });
     }
-    const marker = this.markers.get(annotation);
-    if (!marker) return;
-    this.positionMarker(marker, anchor);
-    this.showMarker(annotation, marker);
+    this.selectFeedback(annotation);
   }
 
   private escapeHtml(value: string) {
@@ -680,6 +789,7 @@ class AnnoteWidget {
         method: "DELETE",
         headers: { Authorization: `Bearer ${this.token}` },
       });
+      if (response.status === 401) this.requestNewCode();
       if (!response.ok) throw new Error(DELETE_ERROR_MESSAGE);
       this.annotations = this.annotations.filter((entry) => entry.id !== annotation.id);
       this.renderMarkers();
@@ -702,6 +812,7 @@ class AnnoteWidget {
     try {
       const response = await this.saveFeedback(comment, selected, editing);
       const annotation = await response.json();
+      if (response.status === 401) this.requestNewCode();
       if (!response.ok) {
         error.textContent = apiErrorInRussian(annotation.error, SAVE_ERROR_MESSAGE);
         error.hidden = false;
@@ -738,11 +849,18 @@ class AnnoteWidget {
   }
 
   private async loadAnnotations() {
+    const token = this.token;
     try {
-      const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations`), { headers: { Authorization: `Bearer ${this.token}` } });
+      const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations`), { headers: { Authorization: `Bearer ${token}` } });
+      if (token !== this.token) return;
+      if (response.status === 401) this.clearSession();
       if (!response.ok) return;
       const annotations: Annotation[] = await response.json();
+      if (token !== this.token) return;
+      this.canComment = response.headers.get(CAN_COMMENT_HEADER) === "true";
       this.annotations = annotations.reverse();
+      this.updateToolSelection();
+      if (!this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden) this.renderReviewPanel();
       this.renderMarkers();
       window.requestAnimationFrame(() => this.focusPendingFeedback());
     } catch {
@@ -750,32 +868,119 @@ class AnnoteWidget {
     }
   }
 
-  private scheduleScrollUpdate = () => {
-    if (this.scrollFrame !== null) return;
-    this.scrollFrame = window.requestAnimationFrame(() => {
-      this.scrollFrame = null;
-      this.markers.forEach((marker, annotation) => this.positionMarker(marker, annotation.anchor));
+  private clearSession() {
+    this.token = "";
+    this.canComment = false;
+    this.annotations = [];
+    sessionStorage.removeItem(this.sessionKey());
+    if (this.picking) this.stopPicking();
+    this.cancelComment(false);
+    this.hideReviewPanel();
+    this.element<HTMLElement>(".tool-dock").hidden = true;
+    this.renderMarkers();
+  }
+
+  private requestNewCode() {
+    this.clearSession();
+    this.showUnlock();
+  }
+
+  private scheduleMarkerUpdate = () => {
+    if (this.markerFrame !== null) return;
+    this.markerFrame = window.requestAnimationFrame(() => {
+      this.markerFrame = null;
+      this.updateMarkerPositions();
     });
   };
 
-  private positionMarker(marker: HTMLElement, anchor: Annotation["anchor"]) {
-    const geometry = anchor.geometry;
-    const target = geometry ? null : document.querySelector(anchor.selector);
+  private updateMarkerPositions() {
+    const targets = new Set<Element>();
+    for (const [annotation, marker] of this.markers) {
+      const target = this.resolvedTarget(annotation.anchor);
+      if (target) targets.add(target);
+      this.positionMarker(marker, annotation.anchor, target);
+      if (this.selectedFeedbackId === annotation.id) this.updateSelectedFeedback(marker, target);
+    }
+    this.observeMarkerTargets(targets);
+  }
+
+  private highlightFeedbackTarget(block: Element | null) {
+    if (block === this.highlightedBlock) return;
+    this.targetHighlight?.cancel();
+    this.highlightedBlock = block;
+    const frame: Keyframe = {
+      outlineColor: SELECTED_FEEDBACK_COLOR,
+      outlineStyle: "solid",
+      outlineWidth: `${TARGET_HIGHLIGHT_WIDTH}px`,
+      outlineOffset: `${-TARGET_HIGHLIGHT_WIDTH}px`,
+    };
+    this.targetHighlight = block?.animate?.([frame, frame], { duration: 0, fill: "forwards" });
+  }
+
+  private selectFeedback(annotation: Annotation) {
+    const marker = this.markers.get(annotation);
+    if (!marker) return;
+    if (this.selectedFeedbackId === annotation.id) return this.closeMarkerCard();
+    this.closeMarkerCard();
+    this.selectedFeedbackId = annotation.id;
+    marker.setAttribute(PRESSED_ATTRIBUTE, "true");
+    this.renderMarkerCard(annotation);
+    this.updateMarkerPositions();
+  }
+
+  private observeMarkerTargets(targets: Set<Element>) {
+    for (const target of this.observedTargets) {
+      if (targets.has(target)) continue;
+      this.targetObserver?.unobserve(target);
+      this.targetIntersections.delete(target);
+    }
+    for (const target of targets) {
+      if (!this.observedTargets.has(target)) this.targetObserver?.observe(target);
+    }
+    this.observedTargets = targets;
+  }
+
+  private markerPoint(anchor: Annotation["anchor"], target: Element | null) {
+    if (target && !this.isVisibleMarkerTarget(target)) return null;
+    if (anchor.geometry) {
+      const x = anchor.geometry.x - window.scrollX;
+      const y = anchor.geometry.y - window.scrollY;
+      return x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight ? { x, y } : null;
+    }
+    if (!target) return null;
     const rect = anchor.kind === "text"
-      ? (target && anchor.quote ? textRangeFor(target, anchor.quote)?.getBoundingClientRect() : null)
-      : target?.getBoundingClientRect();
-    const point = rect && anchor.kind !== "text"
-      ? { x: rect.right - MARKER_OFFSET, y: rect.top - MARKER_OFFSET }
-      : {
-        x: rect?.left ?? (geometry?.x ?? anchor.position.x) - window.scrollX,
-        y: rect?.top ?? (geometry?.y ?? anchor.position.y) - window.scrollY,
-      };
+      ? textRangeFor(target, anchor.quote ?? "")?.getBoundingClientRect()
+      : target.getBoundingClientRect();
+    if (!rect || !rectIntersectsViewport(rect)) return null;
+    if (anchor.kind === "text") return { x: Math.max(0, rect.left), y: Math.max(0, rect.top) };
+    return { x: Math.min(rect.right, window.innerWidth) - MARKER_OFFSET, y: Math.max(0, rect.top) - MARKER_OFFSET };
+  }
+
+  private isVisibleMarkerTarget(target: Element) {
+    return targetIsVisible(target) && (!this.targetObserver || this.targetIntersections.get(target) === true);
+  }
+
+  private positionMarker(marker: HTMLElement, anchor: Annotation["anchor"], target: Element | null) {
+    const point = this.markerPoint(anchor, target);
+    marker.hidden = !point;
+    if (!point) return;
     marker.style.left = `${point.x}px`;
     marker.style.top = `${point.y}px`;
   }
 
+  private closeMarkerCard() {
+    for (const [annotation, marker] of this.markers) {
+      if (annotation.id === this.selectedFeedbackId) marker.setAttribute(PRESSED_ATTRIBUTE, "false");
+    }
+    this.selectedFeedbackId = null;
+    this.highlightFeedbackTarget(null);
+    this.element<HTMLElement>(MARKER_CARD_SELECTOR).hidden = true;
+  }
+
   private renderMarkers() {
     const markers = this.element<HTMLElement>(".markers");
+    const selectedId = this.selectedFeedbackId;
+    this.closeMarkerCard();
     markers.replaceChildren();
     this.markers.clear();
     const current = pageAddress(window.location.href);
@@ -789,23 +994,58 @@ class AnnoteWidget {
       const marker = document.createElement("button");
       marker.className = "marker";
       marker.textContent = String(index + 1);
-      this.positionMarker(marker, annotation.anchor);
+      marker.hidden = true;
       marker.title = "Посмотреть замечание";
-      marker.addEventListener("click", () => this.showMarker(annotation, marker));
+      marker.setAttribute(PRESSED_ATTRIBUTE, "false");
+      marker.addEventListener("click", () => this.selectFeedback(annotation));
       markers.append(marker);
       this.markers.set(annotation, marker);
     }
+    const selected = this.pageAnnotations.find(({ id }) => id === selectedId);
+    if (selected) this.selectFeedback(selected);
+    else this.updateMarkerPositions();
   }
 
-  private showMarker(annotation: Annotation, marker: HTMLElement) {
-    const card = this.element<HTMLElement>(".marker-card");
-    const rect = marker.getBoundingClientRect();
-    card.innerHTML = `<strong>Замечания</strong><p></p>`;
+  private renderMarkerCard(annotation: Annotation) {
+    const card = this.element<HTMLElement>(MARKER_CARD_SELECTOR);
+    card.innerHTML = `<strong></strong><p></p>`;
+    card.querySelector("strong")!.textContent = annotation.author?.name ?? UNKNOWN_AUTHOR_LABEL;
     card.querySelector("p")!.textContent = annotation.anchor.kind === "text" ? `“${annotation.anchor.quote || annotation.anchor.text}” — ${annotation.comment}` : annotation.comment;
-    const railWidth = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden ? 0 : 394;
-    card.style.left = `${Math.max(16, Math.min(window.innerWidth - railWidth - 316, Math.max(16, rect.left - 258)))}px`;
-    card.style.top = `${Math.max(16, rect.top + 32)}px`;
-    card.hidden = !card.hidden;
+  }
+
+  private updateSelectedFeedback(marker: HTMLElement, target: Element | null) {
+    const block = target?.closest(ANNOTE_TARGET_SELECTOR) ?? target;
+    this.highlightFeedbackTarget(block);
+    const card = this.element<HTMLElement>(MARKER_CARD_SELECTOR);
+    card.hidden = marker.hidden;
+    if (marker.hidden) return;
+    const markerRect = marker.getBoundingClientRect();
+    const targetRect = block?.getBoundingClientRect() ?? markerRect;
+    this.positionMarkerCard(card, markerRect, targetRect);
+  }
+
+  private positionMarkerCard(card: HTMLElement, marker: DOMRect, target: DOMRect) {
+    const margin = MARKER_CARD_VIEWPORT_MARGIN;
+    const upperEdge = Math.min(marker.top, target.top) - MARKER_CARD_GAP;
+    const lowerEdge = Math.max(marker.bottom, target.bottom) + MARKER_CARD_GAP;
+    const spaceAbove = upperEdge - margin;
+    const spaceBelow = window.innerHeight - margin - lowerEdge;
+    card.hidden = Math.max(spaceAbove, spaceBelow) < MARKER_CARD_MIN_HEIGHT;
+    if (card.hidden) return;
+
+    const height = card.scrollHeight + card.offsetHeight - card.clientHeight;
+    const above = height <= spaceAbove || (height > spaceBelow && spaceAbove > spaceBelow);
+    const availableHeight = above ? spaceAbove : spaceBelow;
+    card.style.maxHeight = `${availableHeight}px`;
+    card.style.top = `${above ? upperEdge - card.offsetHeight : lowerEdge}px`;
+    card.style.left = `${this.markerCardLeft(marker.right, card.offsetWidth)}px`;
+  }
+
+  private markerCardLeft(markerRight: number, width: number) {
+    const margin = MARKER_CARD_VIEWPORT_MARGIN;
+    const panel = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR);
+    const rightEdge = panel.hidden ? window.innerWidth : panel.offsetLeft;
+    return Math.max(margin, Math.min(markerRight - width, rightEdge - width - margin));
   }
 
   private renderHighlights() {
@@ -814,7 +1054,7 @@ class AnnoteWidget {
     if (!highlightConstructor || !registry) return;
     const ranges = this.pageAnnotations.flatMap((annotation) => {
       if (annotation.anchor.kind !== "text" || !annotation.anchor.quote) return [];
-      const root = document.querySelector(annotation.anchor.selector);
+      const root = this.resolvedTarget(annotation.anchor);
       const range = root ? textRangeFor(root, annotation.anchor.quote) : null;
       return range ? [range] : [];
     });
