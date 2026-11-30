@@ -87,7 +87,6 @@ app.innerHTML = `
         <pre aria-label="Пример подключения Annote"><code>&lt;script src="https://feedback.example.com/annote.js"&gt;&lt;/script&gt;
 &lt;script&gt;
   Annote.mount({
-    reviewId: "northstar-preview",
     apiBase: "https://feedback.example.com"
   });
 &lt;/script&gt;</code></pre>

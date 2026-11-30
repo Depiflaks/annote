@@ -118,8 +118,7 @@ export function createStore({ databasePath, legacyDataPath }) {
     importLegacyData.immediate();
   }
 
-  const getProject = database.prepare("SELECT * FROM projects WHERE id = ?");
-  const getActiveProject = database.prepare("SELECT * FROM projects ORDER BY created_at DESC, id DESC LIMIT 1");
+  const getProject = database.prepare("SELECT * FROM projects ORDER BY created_at DESC, id DESC LIMIT 1");
   const getReviewers = database.prepare("SELECT id, name FROM reviewers WHERE project_id = ? ORDER BY name, id");
   const getReviewer = database.prepare("SELECT id, name FROM reviewers WHERE project_id = ? AND code_hash = ?");
   const getReviewerCode = database.prepare("SELECT code FROM reviewers WHERE project_id = ? AND id = ?");
@@ -128,6 +127,7 @@ export function createStore({ databasePath, legacyDataPath }) {
   const listOpenAnnotations = database.prepare("SELECT * FROM annotations WHERE project_id = ? AND status = 'open' ORDER BY created_at ASC");
   const getAnnotation = database.prepare("SELECT * FROM annotations WHERE id = ?");
   const insertProject = database.prepare("INSERT INTO projects (id, name, review_code_hash, allowed_origins, created_at) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM projects)");
+  const updateProject = database.prepare("UPDATE projects SET name = ?, allowed_origins = ? WHERE id = ? RETURNING *");
   const insertAnnotation = database.prepare("INSERT INTO annotations (id, project_id, comment, anchor, page, status, created_at, author) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)");
   const updateAnnotation = database.prepare("UPDATE annotations SET status = ?, updated_at = ? WHERE id = ?");
   const updateAnnotationComment = database.prepare("UPDATE annotations SET comment = ?, updated_at = ? WHERE id = ?");
@@ -141,8 +141,8 @@ export function createStore({ databasePath, legacyDataPath }) {
   });
 
   return {
-    findActiveProject() {
-      return toProject(getActiveProject.get());
+    getProject() {
+      return toProject(getProject.get());
     },
     listReviewers(projectId) {
       return getReviewers.all(projectId);
@@ -165,6 +165,9 @@ export function createStore({ databasePath, legacyDataPath }) {
     createProject(project) {
       const result = insertProject.run(project.id, project.name, "", JSON.stringify(project.allowedOrigins), project.createdAt);
       return result.changes ? project : null;
+    },
+    updateProject(id, { name, allowedOrigins }) {
+      return toProject(updateProject.get(name, JSON.stringify(allowedOrigins), id));
     },
     createAnnotation(annotation) {
       insertAnnotation.run(annotation.id, annotation.projectId, annotation.comment, JSON.stringify(annotation.anchor), JSON.stringify(annotation.page), annotation.createdAt, JSON.stringify(annotation.author));

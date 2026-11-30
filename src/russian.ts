@@ -14,7 +14,6 @@ const annotationLabels = new Map<string, string>([
 ]);
 
 const apiMessages = new Map<string, string>([
-  ["Project IDs use lowercase letters, numbers, and hyphens.", "В идентификаторе проекта допустимы строчные латинские буквы, цифры и дефисы."],
   ["Project names need between 2 and 120 characters.", "Название проекта должно содержать от 2 до 120 символов."],
   ["Review codes need between 8 and 120 characters.", "Код проверки должен содержать от 8 до 120 символов."],
   ["Reviewer names need between 1 and 120 characters.", "Имя пользователя должно содержать от 1 до 120 символов."],

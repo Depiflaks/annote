@@ -48,7 +48,7 @@ nav { display: grid; gap: 4px; margin-top: 42px; }
 .topbar h1 { margin: 0; font-size: 30px; }
 .project-heading { min-width: 0; overflow-wrap: anywhere; }
 .top-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.review-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 30px; padding: 16px 0; border-top: 1px solid #d8e0da; border-bottom: 1px solid #d8e0da; }
+.review-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 30px; padding: 16px 0; border-top: 1px solid #d8e0da; border-bottom: 1px solid #d8e0da; }
 .review-strip > div { display: grid; gap: 4px; }
 .strip-label { color: #718078; font-size: 11px; font-weight: 760; letter-spacing: .07em; text-transform: uppercase; }
 .review-strip strong { font-size: 13px; }
@@ -94,12 +94,11 @@ pre code { padding: 0; background: none; color: inherit; font-size: inherit; }
 .project-dialog form { padding: 26px; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
 .dialog-head h2 { margin: 0; font-size: 22px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.form-grid label, .project-dialog > form > label { min-width: 0; }
+.project-dialog > form > label { min-width: 0; }
 .field-hint { display: block; margin-top: -5px; color: #718078; font-size: 12px; line-height: 1.4; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 @media (max-width: 760px) { .shell { display: block; } .sidebar { display: flex; flex-direction: row; align-items: center; padding: 14px 16px; border-right: 0; border-bottom: 1px solid #d8e0da; } nav { display: flex; margin: 0 0 0 auto; } .nav-item { min-height: 34px; padding: 0 7px; } .nav-item span { display: none; } .sidebar-foot { display: none; } .workspace { padding: 28px 20px 48px; } .topbar { align-items: flex-start; flex-direction: column; } .top-actions { justify-content: flex-start; } .review-strip { grid-template-columns: 1fr; gap: 13px; } .inbox-head { align-items: flex-start; flex-direction: column; } .setup-section { grid-template-columns: 1fr; gap: 20px; } .first-project { margin-top: 44px; } }
-@media (max-width: 430px) { .workspace { padding: 24px 16px 40px; } .top-actions { width: 100%; } .top-actions .button { flex: 1; } .feedback-row { grid-template-columns: 28px minmax(0, 1fr) 34px; gap: 9px; } .feedback-index { width: 24px; height: 24px; } .project-dialog form { padding: 20px; } .form-grid { grid-template-columns: 1fr; gap: 0; } .dialog-actions .button { flex: 1; } }
+@media (max-width: 430px) { .workspace { padding: 24px 16px 40px; } .top-actions { width: 100%; } .top-actions .button { flex: 1; } .feedback-row { grid-template-columns: 28px minmax(0, 1fr) 34px; gap: 9px; } .feedback-index { width: 24px; height: 24px; } .project-dialog form { padding: 20px; } .dialog-actions .button { flex: 1; } }
 .reviewers-section form { min-width: 0; }
 .reviewers-section form .button { margin-top: 0; }
 .reviewers-section .form-error { margin-bottom: 12px; color: #a52a2a; }

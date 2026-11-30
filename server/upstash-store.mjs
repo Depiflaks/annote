@@ -1,10 +1,21 @@
 const prefix = "annote:v1:";
-const projectsKey = `${prefix}projects`;
+const projectIdKey = `${prefix}project-id`;
+const legacyProjectsKey = `${prefix}projects`;
 const createProjectScript = `
-  if redis.call("ZCARD", KEYS[1]) > 0 then return 0 end
-  redis.call("SET", KEYS[2], ARGV[1])
-  redis.call("ZADD", KEYS[1], ARGV[2], ARGV[3])
+  if redis.call("EXISTS", KEYS[1]) == 1 or redis.call("ZCARD", KEYS[2]) > 0 then return 0 end
+  redis.call("SET", KEYS[3], ARGV[1])
+  redis.call("SET", KEYS[1], ARGV[2])
   return 1
+`;
+const updateProjectScript = `
+  local value = redis.call("GET", KEYS[1])
+  if not value then return nil end
+  local project = cjson.decode(value)
+  project.name = ARGV[1]
+  project.allowedOrigins = cjson.decode(ARGV[2])
+  local updated = cjson.encode(project)
+  redis.call("SET", KEYS[1], updated)
+  return updated
 `;
 
 const createAnnotationScript = `
@@ -99,16 +110,19 @@ export function createUpstashStore() {
   }
 
   return {
-    async findActiveProject() {
-      const [id] = await command("ZREVRANGE", projectsKey, 0, 0);
+    async getProject() {
+      const id = await command("GET", projectIdKey) ?? (await command("ZREVRANGE", legacyProjectsKey, 0, 0))[0];
       return id ? parse(await command("GET", projectKey(id))) : null;
     },
     async createProject(project) {
       const created = await command(
-        "EVAL", createProjectScript, 2, projectsKey, projectKey(project.id),
-        JSON.stringify(project), Date.parse(project.createdAt), project.id,
+        "EVAL", createProjectScript, 3, projectIdKey, legacyProjectsKey, projectKey(project.id),
+        JSON.stringify(project), project.id,
       );
       return created ? project : null;
+    },
+    async updateProject(id, { name, allowedOrigins }) {
+      return parse(await command("EVAL", updateProjectScript, 1, projectKey(id), name, JSON.stringify(allowedOrigins)));
     },
     async listReviewers(projectId) {
       return (await reviewerRecords(projectId)).map(publicReviewer).sort((left, right) => left.name.localeCompare(right.name));

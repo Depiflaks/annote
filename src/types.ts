@@ -32,7 +32,6 @@ export interface Annotation {
 }
 
 export interface Project {
-  id: string;
   name: string;
   allowedOrigins: string[];
   createdAt: string;

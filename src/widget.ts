@@ -56,7 +56,6 @@ const DEFAULT_HIGHLIGHT_COLOR = "rgba(255, 214, 94, .72)";
 export type AnnotePalette = Partial<Record<keyof typeof PALETTE_PROPERTIES | "highlight", string>>;
 
 export interface AnnoteOptions {
-  reviewId: string;
   apiBase: string;
   buttonLabel?: string;
   palette?: AnnotePalette;
@@ -370,7 +369,7 @@ class AnnoteWidget {
     this.host.dataset.annoteWidget = "true";
     this.root = this.host.attachShadow({ mode: "open" });
     this.token = sessionStorage.getItem(this.sessionKey()) || "";
-    this.highlightName = `annote-feedback-${this.options.reviewId}`;
+    this.highlightName = `annote-feedback-${this.options.apiBase}`;
   }
 
   mount() {
@@ -388,7 +387,7 @@ class AnnoteWidget {
   }
 
   private sessionKey() {
-    return `annote:${this.options.apiBase}:${this.options.reviewId}`;
+    return `annote:${this.options.apiBase}`;
   }
 
   private get pageAnnotations() {
@@ -538,7 +537,7 @@ class AnnoteWidget {
   }
 
   private unlockWithCode(code: FormDataEntryValue | null) {
-    return fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/unlock`), {
+    return fetch(apiUrl(this.options.apiBase, "/api/review/unlock"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
@@ -785,7 +784,7 @@ class AnnoteWidget {
 
   private async deleteFeedback(annotation: Annotation) {
     try {
-      const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations/${annotation.id}`), {
+      const response = await fetch(apiUrl(this.options.apiBase, `/api/review/annotations/${annotation.id}`), {
         method: "DELETE",
         headers: { Authorization: `Bearer ${this.token}` },
       });
@@ -832,8 +831,8 @@ class AnnoteWidget {
 
   private saveFeedback(comment: string, selected: SelectedTarget | null, editing: Annotation | null) {
     return fetch(apiUrl(this.options.apiBase, editing
-      ? `/api/reviews/${this.options.reviewId}/annotations/${editing.id}`
-      : `/api/reviews/${this.options.reviewId}/annotations`), {
+      ? `/api/review/annotations/${editing.id}`
+      : "/api/review/annotations"), {
       method: editing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.token}` },
       body: JSON.stringify(editing ? { comment } : {
@@ -851,7 +850,7 @@ class AnnoteWidget {
   private async loadAnnotations() {
     const token = this.token;
     try {
-      const response = await fetch(apiUrl(this.options.apiBase, `/api/reviews/${this.options.reviewId}/annotations`), { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(apiUrl(this.options.apiBase, "/api/review/annotations"), { headers: { Authorization: `Bearer ${token}` } });
       if (token !== this.token) return;
       if (response.status === 401) this.clearSession();
       if (!response.ok) return;

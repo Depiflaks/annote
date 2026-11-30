@@ -1,10 +1,9 @@
 import crypto from "node:crypto";
 import express from "express";
 
-const PROJECTS = "/api/projects";
-const PROJECT = `${PROJECTS}/:projectId`;
+const PROJECT = "/api/project";
 const REVIEWERS = `${PROJECT}/reviewers`;
-const REVIEW = "/api/reviews/:reviewId";
+const REVIEW = "/api/review";
 const FEEDBACK = `${REVIEW}/annotations`;
 const FEEDBACK_ITEM = `${FEEDBACK}/:annotationId`;
 const SESSION_SECONDS = 12 * 60 * 60;
@@ -37,35 +36,33 @@ function originAllowed(project, origin) {
   return !origin || project.allowedOrigins.includes(origin);
 }
 
-function projectInput(body) {
-  const id = String(body?.id || "").trim().toLowerCase();
+function projectSettings(body) {
   const name = String(body?.name || "").trim();
   const candidates = Array.isArray(body?.allowedOrigins) ? body.allowedOrigins : [];
   const allowedOrigins = [...new Set(candidates.map((origin) => String(origin).trim()).filter(Boolean))];
-  if (!/^[a-z0-9][a-z0-9-]{2,62}$/.test(id)) return { error: "Project IDs use lowercase letters, numbers, and hyphens." };
   if (name.length < 2 || name.length > MAX_NAME_LENGTH) return { error: "Project names need between 2 and 120 characters." };
   if (!allowedOrigins.length) return { error: "Add at least one client site origin." };
   const invalidOrigin = allowedOrigins.find((origin) => webOrigin(origin) !== origin);
   if (invalidOrigin) return { error: `Use a full origin such as https://preview.example.com. Invalid origin: ${invalidOrigin}` };
-  return { project: { id, name, allowedOrigins, createdAt: new Date().toISOString() } };
+  return { settings: { name, allowedOrigins } };
 }
 
-function publicProject({ id, name, allowedOrigins, createdAt }) {
-  return { id, name, allowedOrigins, createdAt };
+function publicProject({ name, allowedOrigins, createdAt }) {
+  return { name, allowedOrigins, createdAt };
 }
 
 function corsFor(store) {
   return async (request, response, next) => {
     const origin = request.get("origin");
-    const [, resource, id] = request.path.split("/");
-    const project = origin && id ? await store.findActiveProject() : null;
-    const allowed = LOCAL_ORIGINS.has(origin) && resource !== "reviews"
-      || project?.id === id && origin && originAllowed(project, origin);
+    const [, resource] = request.path.split("/");
+    const project = origin && (resource === "review" || resource === "project") ? await store.getProject() : null;
+    const allowed = LOCAL_ORIGINS.has(origin) && resource !== "review"
+      || project && originAllowed(project, origin);
     if (allowed) {
       response.setHeader("Access-Control-Allow-Origin", origin);
       response.setHeader("Vary", "Origin");
       response.setHeader("Access-Control-Allow-Headers", `Content-Type, Authorization, ${ADMIN_HEADER}`);
-      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+      response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       response.setHeader("Access-Control-Expose-Headers", CAN_COMMENT_HEADER);
     }
     if (request.method === "OPTIONS") return response.status(204).end();
@@ -80,11 +77,14 @@ function requireAdminKey(adminKey) {
   };
 }
 
-function requireActiveProject(store, parameter, error) {
+function requireProject(store, review = false) {
   return async (request, response, next) => {
-    const project = await store.findActiveProject();
-    if (!project || project.id !== request.params[parameter]) return fail(response, 404, error);
-    if (parameter === "reviewId" && !originAllowed(project, request.get("origin"))) return fail(response, 404, error);
+    const project = await store.getProject();
+    const error = review ? "Review not found." : PROJECT_NOT_FOUND;
+    if (!project) return fail(response, 404, error);
+    if (review && !originAllowed(project, request.get("origin"))) {
+      return fail(response, 404, error);
+    }
     response.locals.project = project;
     next();
   };
@@ -115,19 +115,31 @@ function requireReviewer(_request, response, next) {
   next();
 }
 
-function addProjectRoutes(app, store, admin) {
-  const project = requireActiveProject(store, "projectId", PROJECT_NOT_FOUND);
-  app.get(PROJECTS, admin, async (_request, response) => {
-    const active = await store.findActiveProject();
-    response.json(active ? [publicProject(active)] : []);
+function addProjectSettingsRoutes(app, store, admin, project) {
+  app.get(PROJECT, admin, async (_request, response) => {
+    const current = await store.getProject();
+    response.json(current ? publicProject(current) : null);
   });
-  app.post(PROJECTS, admin, async (request, response) => {
-    const result = projectInput(request.body);
+  app.post(PROJECT, admin, async (request, response) => {
+    const result = projectSettings(request.body);
     if (result.error) return fail(response, 400, result.error);
-    const created = await store.createProject(result.project);
+    const created = await store.createProject({ id: crypto.randomUUID(), ...result.settings, createdAt: new Date().toISOString() });
     if (!created) return fail(response, 409, "A project is already configured.");
     response.status(201).json(publicProject(created));
   });
+  app.put(PROJECT, admin, project, async (request, response) => {
+    const current = response.locals.project;
+    const result = projectSettings(request.body);
+    if (result.error) return fail(response, 400, result.error);
+    const updated = await store.updateProject(current.id, result.settings);
+    if (!updated) return fail(response, 404, PROJECT_NOT_FOUND);
+    response.json(publicProject(updated));
+  });
+}
+
+function addProjectRoutes(app, store, admin) {
+  const project = requireProject(store);
+  addProjectSettingsRoutes(app, store, admin, project);
   app.get(REVIEWERS, admin, project, readReviewers(store));
   app.post(REVIEWERS, admin, project, createReviewer(store));
   app.get(`${PROJECT}/annotations`, admin, project, async (_request, response) => {
@@ -173,7 +185,7 @@ function canEdit(annotation, author) {
 }
 
 function addReviewRoutes(app, store) {
-  const project = requireActiveProject(store, "reviewId", "Review not found.");
+  const project = requireProject(store, true);
   const session = requireReviewSession(store);
   app.post(`${REVIEW}/unlock`, project, async (request, response) => {
     const { id } = response.locals.project;
@@ -259,7 +271,7 @@ function deleteAnnotation(store) {
 function addModerationRoutes(app, store, admin) {
   const route = "/api/annotations/:annotationId";
   const activeAnnotation = async (request, response, next) => {
-    const [project, annotation] = await Promise.all([store.findActiveProject(), store.findAnnotation(request.params.annotationId)]);
+    const [project, annotation] = await Promise.all([store.getProject(), store.findAnnotation(request.params.annotationId)]);
     if (!project || annotation?.projectId !== project.id) return fail(response, 404, "Annotation not found.");
     next();
   };

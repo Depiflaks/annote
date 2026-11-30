@@ -12,7 +12,9 @@ Use `./bin/annote-down` to stop the service. The startup script creates the exte
 
 ## Project and reviewer access
 
-Set up the project once in the dashboard with a name, review ID, and the allowed site origins. Open **Установка** to copy the embed script and add reviewers under **Пользователи**. For each reviewer, enter a name and a unique personal code of at least 8 characters. Share the code with its reviewer, who enters it in the widget on the reviewed site.
+Set up the project once in the dashboard with a name and the allowed site origins. Open **Установка** to copy the embed script and add reviewers under **Пользователи**. For each reviewer, enter a name and a unique personal code of at least 8 characters. Share the code with its reviewer, who enters it in the widget on the reviewed site.
+
+To change the project name or allowed site origins, open **Установка → Настройки проекта → Редактировать**. Enter each origin with its scheme and any non-default port on a separate line.
 
 In **Установка → Пользователи**, open a reviewer's row to see their personal code again. The dashboard key is required to retrieve it. Reviewer codes created with this feature are stored in readable form. Earlier codes were stored only as hashes and cannot be displayed.
 
@@ -28,7 +30,6 @@ widget derives a darker hover color unless you also supply `accentHover`.
 
 ```js
 window.Annote.mount({
-  reviewId: "your-review-id",
   apiBase: "https://annote.example.com",
   palette: {
     accent: "#6d28d9",
