@@ -122,6 +122,7 @@ export function createStore({ databasePath, legacyDataPath }) {
   const getReviewers = database.prepare("SELECT id, name FROM reviewers WHERE project_id = ? ORDER BY name, id");
   const getReviewer = database.prepare("SELECT id, name FROM reviewers WHERE project_id = ? AND code_hash = ?");
   const getReviewerCode = database.prepare("SELECT code FROM reviewers WHERE project_id = ? AND id = ?");
+  const deleteReviewer = database.prepare("DELETE FROM reviewers WHERE project_id = ? AND id = ?");
   const insertReviewer = database.prepare("INSERT INTO reviewers (project_id, id, name, code_hash, code) VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, code_hash) DO NOTHING");
   const listAnnotations = database.prepare("SELECT * FROM annotations WHERE project_id = ? ORDER BY created_at DESC");
   const listOpenAnnotations = database.prepare("SELECT * FROM annotations WHERE project_id = ? AND status = 'open' ORDER BY created_at ASC");
@@ -152,6 +153,9 @@ export function createStore({ databasePath, legacyDataPath }) {
     },
     findReviewerCode(projectId, reviewerId) {
       return getReviewerCode.get(projectId, reviewerId);
+    },
+    deleteReviewer(projectId, reviewerId) {
+      return deleteReviewer.run(projectId, reviewerId).changes > 0;
     },
     createReviewer(projectId, reviewer, codeHash, code) {
       return insertReviewer.run(projectId, reviewer.id, reviewer.name, codeHash, code).changes > 0;

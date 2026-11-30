@@ -14,8 +14,10 @@ const MIN_COMMENT_LENGTH = 2;
 const MAX_COMMENT_LENGTH = 1200;
 const PROJECT_NOT_FOUND = "Project not found.";
 const SESSION_REQUIRED = "Review session required.";
+const REVIEWER_NOT_FOUND = "Reviewer not found.";
 const COMMENT_LENGTH_ERROR = "Comments need between 2 and 1200 characters.";
 const CAN_COMMENT_HEADER = "X-Annote-Can-Comment";
+const REVIEWER_NAME_HEADER = "X-Annote-Reviewer-Name";
 const ADMIN_HEADER = "X-Annote-Admin-Key";
 const LOCAL_ORIGINS = new Set(["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8787", "http://localhost:8787"]);
 
@@ -63,7 +65,7 @@ function corsFor(store) {
       response.setHeader("Vary", "Origin");
       response.setHeader("Access-Control-Allow-Headers", `Content-Type, Authorization, ${ADMIN_HEADER}`);
       response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-      response.setHeader("Access-Control-Expose-Headers", CAN_COMMENT_HEADER);
+      response.setHeader("Access-Control-Expose-Headers", `${CAN_COMMENT_HEADER}, ${REVIEWER_NAME_HEADER}`);
     }
     if (request.method === "OPTIONS") return response.status(204).end();
     next();
@@ -105,6 +107,9 @@ function requireReviewSession(store) {
     if (!session || !Object.hasOwn(session, "author") || session.projectId !== project.id || session.expiresAt <= Date.now()) {
       return fail(response, 401, SESSION_REQUIRED);
     }
+    if (session.author && !(await store.findReviewerCode(project.id, session.author.id))) {
+      return fail(response, 401, SESSION_REQUIRED);
+    }
     response.locals.session = session;
     next();
   };
@@ -142,6 +147,7 @@ function addProjectRoutes(app, store, admin) {
   addProjectSettingsRoutes(app, store, admin, project);
   app.get(REVIEWERS, admin, project, readReviewers(store));
   app.post(REVIEWERS, admin, project, createReviewer(store));
+  app.delete(REVIEWERS, admin, project, deleteReviewer(store));
   app.get(`${PROJECT}/annotations`, admin, project, async (_request, response) => {
     response.json(await store.listAnnotations(response.locals.project.id));
   });
@@ -158,8 +164,18 @@ function readReviewers(store) {
     response.setHeader("Cache-Control", "no-store");
     if (typeof reviewerId !== "string" || !reviewerId) return fail(response, 400, "Reviewer ID required.");
     const reviewer = await store.findReviewerCode(projectId, reviewerId);
-    if (!reviewer) return fail(response, 404, "Reviewer not found.");
+    if (!reviewer) return fail(response, 404, REVIEWER_NOT_FOUND);
     response.json(reviewer);
+  };
+}
+
+function deleteReviewer(store) {
+  return async (request, response) => {
+    const { reviewerId } = request.query;
+    if (typeof reviewerId !== "string" || !reviewerId) return fail(response, 400, "Reviewer ID required.");
+    const deleted = await store.deleteReviewer(response.locals.project.id, reviewerId);
+    if (!deleted) return fail(response, 404, REVIEWER_NOT_FOUND);
+    response.status(204).end();
   };
 }
 
@@ -199,6 +215,7 @@ function addReviewRoutes(app, store) {
     const { author, projectId } = response.locals.session;
     const annotations = await store.listAnnotations(projectId);
     response.setHeader(CAN_COMMENT_HEADER, String(Boolean(author)));
+    if (author) response.setHeader(REVIEWER_NAME_HEADER, encodeURIComponent(author.name.toWellFormed()));
     response.json(annotations.map((annotation) => ({ ...annotation, canEdit: canEdit(annotation, author) })));
   });
   app.post(FEEDBACK, project, session, requireReviewer, createAnnotation(store));

@@ -38,6 +38,15 @@ const deleteAnnotationScript = `
   redis.call("ZREM", KEYS[2], ARGV[1])
   return 1
 `;
+const deleteReviewerScript = `
+  local entries = redis.call("HGETALL", KEYS[1])
+  for index = 1, #entries, 2 do
+    if cjson.decode(entries[index + 1]).id == ARGV[1] then
+      return redis.call("HDEL", KEYS[1], entries[index])
+    end
+  end
+  return 0
+`;
 
 function reviewersKey(projectId) {
   return `${projectKey(projectId)}:reviewers`;
@@ -134,6 +143,9 @@ export function createUpstashStore() {
     async findReviewerCode(projectId, reviewerId) {
       const reviewer = (await reviewerRecords(projectId)).find(({ id }) => id === reviewerId);
       return reviewer ? { code: reviewer.code ?? null } : null;
+    },
+    async deleteReviewer(projectId, reviewerId) {
+      return Boolean(await command("EVAL", deleteReviewerScript, 1, reviewersKey(projectId), reviewerId));
     },
     async createReviewer(projectId, reviewer, codeHash, code) {
       return Boolean(await command("HSETNX", reviewersKey(projectId), codeHash, JSON.stringify({ ...reviewer, code })));

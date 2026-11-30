@@ -103,6 +103,7 @@ pre code { padding: 0; background: none; color: inherit; font-size: inherit; }
 .reviewers-section form .button { margin-top: 0; }
 .reviewers-section .form-error { margin-bottom: 12px; color: #a52a2a; }
 .reviewer-list { padding-left: 20px; color: #17211f; overflow-wrap: anywhere; }
+.reviewer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin-bottom: 8px; }
 .reviewer-list summary { cursor: pointer; }
 .reviewer-code-label { color: #52665b; }
 .reviewer-list details[open] .reviewer-code-label { display: none; }

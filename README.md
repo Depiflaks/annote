@@ -36,7 +36,6 @@ window.Annote.mount({
     onAccent: "#fff",
     launcher: "#312e81",
     surface: "#faf8ff",
-    marker: "#be185d",
   },
 });
 ```

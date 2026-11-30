@@ -3,7 +3,7 @@ import type { Annotation } from "./types";
 import { annotationPreviewUrl, pageAddress, previewFrom, webUrl } from "./page";
 import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, UNKNOWN_AUTHOR_LABEL, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
 
-const PICK_ELEMENT_LABEL = "Выберите элемент, к которому хотите оставить замечание";
+const PICK_ELEMENT_LABEL = "Выберите блок";
 const OPEN_FEEDBACK_LABEL = "Открыть замечания";
 const NEW_FEEDBACK_LABEL = "Новое замечание";
 const SELECT_ELEMENT_LABEL = "Выбрать элемент";
@@ -21,6 +21,7 @@ const MARKER_INTERSECTION_THRESHOLD = 0.000001;
 const PRESSED_ATTRIBUTE = "aria-pressed";
 const REVIEW_PANEL_SELECTOR = ".review-panel";
 const CAN_COMMENT_HEADER = "X-Annote-Can-Comment";
+const REVIEWER_NAME_HEADER = "X-Annote-Reviewer-Name";
 const SWITCH_REVIEWER_ACTION = "switch-reviewer";
 const SWITCH_REVIEWER_LABEL = "Сменить код";
 const SELECT_ELEMENT_ACTION = "select-element";
@@ -37,15 +38,13 @@ const PALETTE_PROPERTIES = {
   border: "--annote-border",
   launcher: "--annote-launcher",
   onLauncher: "--annote-on-launcher",
-  marker: "--annote-marker",
   onMarker: "--annote-on-marker",
   danger: "--annote-danger",
   dangerSurface: "--annote-danger-surface",
 } as const;
 
 const ANNOTE_TARGET_SELECTOR = "[data-annote-id]";
-const DEFAULT_MARKER_COLOR = "#ef6b50";
-const SELECTED_FEEDBACK_COLOR = "#6941c6";
+const ANNOTATION_COLOR = "#dc2626";
 const MARKER_CARD_SELECTOR = ".marker-card";
 const MARKER_CARD_GAP = 8;
 const MARKER_CARD_VIEWPORT_MARGIN = 16;
@@ -174,7 +173,7 @@ const WIDGET_INTERFACE = `
           --annote-default-divider: #e2e8e4;
           --annote-default-separator: #dce4df;
           --annote-default-hover-surface: #eaf1ed;
-          --annote-default-marker: ${DEFAULT_MARKER_COLOR};
+          --annote-annotation-color: ${ANNOTATION_COLOR};
         }
         .layer { position: fixed; z-index: 2147483647; inset: 0; pointer-events: none; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--annote-text, var(--annote-default-ink)); }
         button, input, textarea { font: inherit; }
@@ -183,11 +182,11 @@ const WIDGET_INTERFACE = `
         .launcher[hidden] { display: none; }
         .launcher:hover { transform: translateY(-2px); background: var(--annote-accent, var(--annote-default-accent)); }
         .launcher svg { width: 20px; height: 20px; }
-        .count { position: absolute; right: -4px; top: -4px; min-width: 19px; height: 19px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--annote-surface, var(--annote-default-white)); border-radius: 50%; background: var(--annote-marker, var(--annote-default-marker)); color: var(--annote-on-marker, var(--annote-default-white)); font-size: 10px; font-weight: 800; }
+        .count { position: absolute; right: -4px; top: -4px; min-width: 19px; height: 19px; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--annote-surface, var(--annote-default-white)); border-radius: 50%; background: var(--annote-annotation-color); color: var(--annote-on-marker, var(--annote-default-white)); font-size: 10px; font-weight: 800; }
         .count[hidden] { display: none; }
         [data-tooltip]::after { content: attr(data-tooltip); position: absolute; right: 58px; top: 50%; transform: translateY(-50%); width: max-content; max-width: 220px; padding: 7px 9px; border-radius: 4px; background: var(--annote-launcher, var(--annote-default-ink)); color: var(--annote-on-launcher, var(--annote-default-white)); font-size: 12px; line-height: 1.2; opacity: 0; pointer-events: none; transition: opacity .14s ease; }
         [data-tooltip]:hover::after { opacity: 1; }
-        .outline { position: fixed; display: none; border: 2px solid var(--annote-accent, var(--annote-default-accent)); background: color-mix(in srgb, var(--annote-accent, var(--annote-default-accent)) 8%, transparent); border-radius: 3px; pointer-events: none; }
+        .outline { position: fixed; display: none; border: 2px solid var(--annote-annotation-color); background: color-mix(in srgb, var(--annote-annotation-color) 8%, transparent); border-radius: 3px; pointer-events: none; }
         .composer, .unlock, .notice { position: fixed; right: 22px; bottom: 82px; width: min(360px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--annote-border, var(--annote-default-panel-border)); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 18px 46px rgba(23,33,31,.18); pointer-events: auto; }
         .unlock { z-index: 1; }
         button[hidden] { display: none; }
@@ -218,6 +217,7 @@ const WIDGET_INTERFACE = `
         .review-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 17px 16px 13px; border-bottom: 1px solid var(--annote-border, var(--annote-default-divider)); cursor: grab; user-select: none; }
         .review-header:active { cursor: grabbing; }
         .review-header-actions { display: flex; align-items: center; gap: 4px; }
+        .reviewer-name { margin: 5px 0 0; font-size: 12px; overflow-wrap: anywhere; }
         .eyebrow { margin: 0 0 5px; color: var(--annote-accent, var(--annote-default-accent)); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
         .review-title { display: flex; align-items: center; gap: 8px; }
         .review-title h2 { font-size: 16px; }
@@ -242,7 +242,7 @@ const WIDGET_INTERFACE = `
         .feedback-entry { padding: 11px; border: 1px solid var(--annote-border, #dce5df); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 1px 2px rgba(23,33,31,.03); }
         .feedback-entry:hover { border-color: var(--annote-border, #b7cfc4); }
         .feedback-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-        .feedback-number { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: var(--annote-marker, var(--annote-default-marker)); color: var(--annote-on-marker, var(--annote-default-white)); font-size: 11px; font-weight: 800; }
+        .feedback-number { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: var(--annote-annotation-color); color: var(--annote-on-marker, var(--annote-default-white)); font-size: 11px; font-weight: 800; }
         .feedback-type { overflow: hidden; color: var(--annote-text-muted, var(--annote-default-secondary-text)); font-size: 11px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
         .feedback-time { margin-left: auto; color: var(--annote-text-muted, #8a9891); font-size: 10px; white-space: nowrap; }
         .feedback-jump { width: 100%; min-width: 0; padding: 9px 0 7px; border: 0; background: transparent; color: var(--annote-text, #263531); text-align: left; font-size: 13px; line-height: 1.4; }
@@ -257,16 +257,18 @@ const WIDGET_INTERFACE = `
         .review-footer { display: flex; align-items: center; gap: 7px; padding: 11px 16px; border-top: 1px solid var(--annote-border, var(--annote-default-separator)); color: var(--annote-text-muted, var(--annote-default-caption)); font-size: 11px; line-height: 1.35; }
         .review-footer svg { width: 14px; height: 14px; color: var(--annote-accent, var(--annote-default-accent)); flex: 0 0 auto; }
         .composer { right: 84px; bottom: 22px; width: min(396px, calc(100vw - 96px)); padding: 18px; }
-        .marker { position: fixed; width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; background: var(--annote-marker, var(--annote-default-marker)); color: var(--annote-on-marker, var(--annote-default-white)); box-shadow: 0 5px 12px rgba(104,36,21,.28); font-size: 12px; font-weight: 800; pointer-events: auto; }
-        .marker[${PRESSED_ATTRIBUTE}="true"] { background: ${SELECTED_FEEDBACK_COLOR}; color: var(--annote-default-white); }
+        .marker { position: fixed; width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; background: var(--annote-annotation-color); color: var(--annote-on-marker, var(--annote-default-white)); box-shadow: 0 5px 12px rgba(104,36,21,.28); font-size: 12px; font-weight: 800; pointer-events: auto; }
+        .marker[${PRESSED_ATTRIBUTE}="true"] { outline: 2px solid var(--annote-annotation-color); outline-offset: 2px; }
         .marker[hidden] { display: none; }
         .marker:hover { transform: scale(1.08); }
         .marker-card { position: fixed; width: min(300px, calc(100vw - ${2 * MARKER_CARD_VIEWPORT_MARGIN}px)); padding: 14px; border: 1px solid var(--annote-border, var(--annote-default-panel-border)); border-radius: 7px; background: var(--annote-surface, var(--annote-default-white)); box-shadow: 0 18px 46px rgba(23,33,31,.18); pointer-events: auto; overflow: auto; overflow-wrap: anywhere; }
         .marker-card[hidden] { display: none; }
         .marker-card p { margin: 7px 0 0; color: var(--annote-text, var(--annote-default-body-text)); font-size: 13px; line-height: 1.45; }
-        .pick-banner { position: fixed; left: 50%; top: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 10px 13px; border-radius: 5px; background: var(--annote-launcher, var(--annote-default-ink)); color: var(--annote-on-launcher, var(--annote-default-white)); box-shadow: 0 10px 24px rgba(23,33,31,.2); font-size: 13px; font-weight: 700; pointer-events: none; }
+        .pick-banner { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); padding: 3px 6px 3px 8px; border-radius: 5px; background: var(--annote-launcher, var(--annote-default-ink)); color: var(--annote-on-launcher, var(--annote-default-white)); box-shadow: 0 10px 24px rgba(23,33,31,.2); font-size: 12px; font-weight: 700; pointer-events: none; }
         .pick-banner[hidden] { display: none; }
-        .pick-banner svg { width: 16px; height: 16px; color: var(--annote-accent, #73d7ba); }
+        .pick-banner svg { width: 14px; height: 14px; flex: none; color: var(--annote-accent, #73d7ba); }
+        .pick-banner .text-button { min-height: 28px; padding: 0 7px; color: inherit; font-size: inherit; pointer-events: auto; }
+        .pick-banner .text-button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
         @media (max-width: 560px) {
           .launcher { right: 16px; bottom: 16px; }
           .unlock, .notice { right: 16px; bottom: 74px; }
@@ -279,7 +281,7 @@ const WIDGET_INTERFACE = `
       </style>
       <div class="layer" lang="ru">
         <div class="outline"></div>
-        <div class="pick-banner" hidden><i data-lucide="crosshair"></i><span>${PICK_ELEMENT_LABEL}</span></div>
+        <div class="pick-banner" hidden><i data-lucide="crosshair"></i><span>${PICK_ELEMENT_LABEL}</span><button class="text-button" type="button" data-action="cancel-picking">${CANCEL_LABEL}</button></div>
         <button class="launcher" data-action="launcher" data-tooltip="${OPEN_FEEDBACK_LABEL}" aria-label="${OPEN_FEEDBACK_LABEL}"><i data-lucide="message-square"></i><span class="count" hidden></span></button>
         <section class="unlock" hidden aria-label="Доступ к замечаниям">
           <div class="panel-top"><h2>Оставить замечание</h2><button class="icon-button" data-action="close-unlock" aria-label="${CLOSE_LABEL}" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div>
@@ -297,7 +299,7 @@ const WIDGET_INTERFACE = `
           <button class="tool-button" ${PRESSED_ATTRIBUTE}="false" data-action="${OPEN_REVIEW_ACTION}" data-tooltip="${SHOW_FEEDBACK_LABEL}" aria-label="${SHOW_FEEDBACK_LABEL}"><i data-lucide="message-square"></i></button>
         </aside>
         <section class="review-panel" hidden aria-label="Ваши замечания">
-          <header class="review-header"><div><p class="eyebrow">Проверка с клиентом</p><div class="review-title"><h2>Замечания</h2><span class="panel-count">0</span></div></div><div class="review-header-actions"><button class="text-button" data-action="${SWITCH_REVIEWER_ACTION}">${SWITCH_REVIEWER_LABEL}</button><button class="icon-button" data-action="close-review" aria-label="Закрыть панель замечаний" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div></header>
+          <header class="review-header"><div><p class="eyebrow">Проверка с клиентом</p><div class="review-title"><h2>Замечания</h2><span class="panel-count">0</span></div><p class="reviewer-name" hidden></p></div><div class="review-header-actions"><button class="text-button" data-action="${SWITCH_REVIEWER_ACTION}">${SWITCH_REVIEWER_LABEL}</button><button class="icon-button" data-action="close-review" aria-label="Закрыть панель замечаний" title="${CLOSE_LABEL}"><i data-lucide="x"></i></button></div></header>
           <div class="review-actions"><button class="review-action primary" data-action="${SELECT_ELEMENT_ACTION}"><i data-lucide="mouse-pointer-2"></i>${SELECT_ELEMENT_LABEL}</button></div>
           <div class="review-search"><input type="search" data-review-search placeholder="${SEARCH_FEEDBACK_LABEL}" aria-label="${SEARCH_FEEDBACK_LABEL}" /></div>
           <div class="feedback-list"></div>
@@ -359,6 +361,7 @@ class AnnoteWidget {
   }, { threshold: MARKER_INTERSECTION_THRESHOLD });
   private reviewQuery = "";
   private canComment = false;
+  private reviewerName = "";
   private pendingFocusId: string | null = null;
   private highlightedBlock: Element | null = null;
   private targetHighlight?: Animation;
@@ -451,10 +454,12 @@ class AnnoteWidget {
       else this.showUnlock();
     });
     this.root.querySelectorAll<HTMLButtonElement>(`[data-action="${SELECT_ELEMENT_ACTION}"]`).forEach((button) => button.addEventListener("click", () => this.togglePicking()));
+    this.element<HTMLButtonElement>("[data-action='cancel-picking']").addEventListener("click", () => this.stopPicking());
     this.element<HTMLButtonElement>(`[data-action="${SWITCH_REVIEWER_ACTION}"]`).addEventListener("click", () => this.showUnlock());
     this.element<HTMLButtonElement>(`[data-action="${OPEN_REVIEW_ACTION}"]`).addEventListener("click", () => this.showReviewPanel());
     this.element<HTMLButtonElement>("[data-action='close-review']").addEventListener("click", () => this.hideReviewPanel());
     this.element<HTMLElement>(".review-header").addEventListener("pointerdown", (event) => this.startPanelDrag(event));
+    this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).addEventListener("animationend", this.scheduleMarkerUpdate);
     this.element<HTMLInputElement>("[data-review-search]").addEventListener("input", (event) => {
       this.reviewQuery = (event.currentTarget as HTMLInputElement).value.trim().toLowerCase();
       this.renderReviewPanel();
@@ -523,6 +528,7 @@ class AnnoteWidget {
         return;
       }
       form.reset();
+      this.reviewerName = "";
       this.token = payload.token;
       sessionStorage.setItem(this.sessionKey(), this.token);
       this.hideUnlock();
@@ -590,7 +596,8 @@ class AnnoteWidget {
     const nextLeft = Math.min(window.innerWidth - width - 8, Math.max(8, baseLeft + this.panelDrag.offsetX + event.clientX - this.panelDrag.startX));
     const nextTop = Math.min(window.innerHeight - height - 8, Math.max(8, baseTop + this.panelDrag.offsetY + event.clientY - this.panelDrag.startY));
     this.panelOffset = { x: nextLeft - baseLeft, y: nextTop - baseTop };
-    panel.style.transform = `translate(${this.panelOffset.x}px, ${this.panelOffset.y}px)`;
+    panel.style.translate = `${this.panelOffset.x}px ${this.panelOffset.y}px`;
+    if (this.selectedFeedbackId !== null) this.scheduleMarkerUpdate();
   };
 
   private stopPanelDrag = () => {
@@ -697,6 +704,9 @@ class AnnoteWidget {
   private renderReviewPanel() {
     const list = this.element<HTMLElement>(".feedback-list");
     const annotations = this.annotations;
+    const reviewer = this.element<HTMLElement>(".reviewer-name");
+    reviewer.textContent = this.reviewerName ? `${this.reviewerName}` : "";
+    reviewer.hidden = !this.reviewerName;
     this.element<HTMLElement>(".panel-count").textContent = String(annotations.length);
     this.element<HTMLInputElement>("[data-review-search]").value = this.reviewQuery;
     const entries = annotations.map((annotation, index) => this.renderFeedbackEntry(annotation, index + 1)).join("");
@@ -857,6 +867,7 @@ class AnnoteWidget {
       const annotations: Annotation[] = await response.json();
       if (token !== this.token) return;
       this.canComment = response.headers.get(CAN_COMMENT_HEADER) === "true";
+      this.reviewerName = decodeURIComponent(response.headers.get(REVIEWER_NAME_HEADER) ?? "");
       this.annotations = annotations.reverse();
       this.updateToolSelection();
       if (!this.element<HTMLElement>(REVIEW_PANEL_SELECTOR).hidden) this.renderReviewPanel();
@@ -870,6 +881,7 @@ class AnnoteWidget {
   private clearSession() {
     this.token = "";
     this.canComment = false;
+    this.reviewerName = "";
     this.annotations = [];
     sessionStorage.removeItem(this.sessionKey());
     if (this.picking) this.stopPicking();
@@ -908,7 +920,7 @@ class AnnoteWidget {
     this.targetHighlight?.cancel();
     this.highlightedBlock = block;
     const frame: Keyframe = {
-      outlineColor: SELECTED_FEEDBACK_COLOR,
+      outlineColor: ANNOTATION_COLOR,
       outlineStyle: "solid",
       outlineWidth: `${TARGET_HIGHLIGHT_WIDTH}px`,
       outlineOffset: `${-TARGET_HIGHLIGHT_WIDTH}px`,
@@ -1024,27 +1036,45 @@ class AnnoteWidget {
   }
 
   private positionMarkerCard(card: HTMLElement, marker: DOMRect, target: DOMRect) {
-    const margin = MARKER_CARD_VIEWPORT_MARGIN;
     const upperEdge = Math.min(marker.top, target.top) - MARKER_CARD_GAP;
     const lowerEdge = Math.max(marker.bottom, target.bottom) + MARKER_CARD_GAP;
-    const spaceAbove = upperEdge - margin;
-    const spaceBelow = window.innerHeight - margin - lowerEdge;
-    card.hidden = Math.max(spaceAbove, spaceBelow) < MARKER_CARD_MIN_HEIGHT;
-    if (card.hidden) return;
-
+    const width = card.offsetWidth;
     const height = card.scrollHeight + card.offsetHeight - card.clientHeight;
-    const above = height <= spaceAbove || (height > spaceBelow && spaceAbove > spaceBelow);
-    const availableHeight = above ? spaceAbove : spaceBelow;
-    card.style.maxHeight = `${availableHeight}px`;
-    card.style.top = `${above ? upperEdge - card.offsetHeight : lowerEdge}px`;
-    card.style.left = `${this.markerCardLeft(marker.right, card.offsetWidth)}px`;
+    const preferredLeft = marker.right - width;
+    const positions = this.markerCardAreas().filter(area => area.right - area.left >= width).flatMap(area => {
+      const left = Math.max(area.left, Math.min(preferredLeft, area.right - width));
+      const bottom = Math.min(area.bottom, upperEdge);
+      const top = Math.max(area.top, lowerEdge);
+      const aboveHeight = Math.min(height, bottom - area.top);
+      const belowHeight = Math.min(height, area.bottom - top);
+      return [
+        { left, top: bottom - aboveHeight, height: aboveHeight, distance: Math.hypot(left - preferredLeft, upperEdge - bottom) },
+        { left, top, height: belowHeight, distance: Math.hypot(left - preferredLeft, top - lowerEdge) },
+      ];
+    });
+    const minimumHeight = Math.min(height, MARKER_CARD_MIN_HEIGHT);
+    const position = positions.filter(option => option.height >= minimumHeight)
+      .sort((a, b) => b.height - a.height || a.distance - b.distance)[0];
+    card.hidden = !position;
+    if (!position) return;
+    card.style.maxHeight = `${position.height}px`;
+    card.style.top = `${position.top}px`;
+    card.style.left = `${position.left}px`;
   }
 
-  private markerCardLeft(markerRight: number, width: number) {
+  private markerCardAreas() {
     const margin = MARKER_CARD_VIEWPORT_MARGIN;
+    const gap = MARKER_CARD_GAP;
+    const viewport = { left: margin, top: margin, right: window.innerWidth - margin, bottom: window.innerHeight - margin };
     const panel = this.element<HTMLElement>(REVIEW_PANEL_SELECTOR);
-    const rightEdge = panel.hidden ? window.innerWidth : panel.offsetLeft;
-    return Math.max(margin, Math.min(markerRight - width, rightEdge - width - margin));
+    if (panel.hidden) return [viewport];
+    const bounds = panel.getBoundingClientRect();
+    return [
+      { ...viewport, right: Math.min(viewport.right, bounds.left - gap) },
+      { ...viewport, left: Math.max(viewport.left, bounds.right + gap) },
+      { ...viewport, bottom: Math.min(viewport.bottom, bounds.top - gap) },
+      { ...viewport, top: Math.max(viewport.top, bounds.bottom + gap) },
+    ];
   }
 
   private renderHighlights() {

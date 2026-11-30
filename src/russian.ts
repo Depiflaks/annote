@@ -18,6 +18,7 @@ const apiMessages = new Map<string, string>([
   ["Review codes need between 8 and 120 characters.", "Код проверки должен содержать от 8 до 120 символов."],
   ["Reviewer names need between 1 and 120 characters.", "Имя пользователя должно содержать от 1 до 120 символов."],
   ["That reviewer code is already in use.", "Этот код уже используется."],
+  ["Reviewer not found.", "Пользователь не найден."],
   ["Reviewer key required.", "Введите персональный код пользователя."],
   ["The page must belong to an allowed site.", "Замечания можно оставлять на разрешённых сайтах проекта."],
   ["Add at least one client site origin.", "Добавьте хотя бы один адрес сайта клиента."],

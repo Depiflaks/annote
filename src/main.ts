@@ -1,4 +1,4 @@
-import { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
+import { Check, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X, createIcons } from "lucide";
 import type { Annotation, Project, Reviewer } from "./types";
 import { annotationPreviewUrl, pageAddress, webUrl } from "./page";
 import { CANCEL_LABEL, CLOSE_LABEL, DELETE_FEEDBACK_LABEL, RUSSIAN_LOCALE, UNKNOWN_AUTHOR_LABEL, annotationLabelInRussian, annotationTextInRussian, apiErrorInRussian } from "./russian";
@@ -12,14 +12,12 @@ const MAX_CODE_LENGTH = 120;
 const MIN_CODE_LENGTH = 8;
 const PROJECT_PATH = "/api/project";
 const JSON_HEADERS = { "Content-Type": "application/json" };
-const COPY_SNIPPET_LABEL = "Скопировать код";
 const PROJECT_NAME_LABEL = "Название проекта";
 const ALLOWED_ORIGINS_LABEL = "Разрешённые адреса сайтов";
 const ALLOWED_ORIGINS_HINT = "Укажите по одному адресу на строку. Включите протокол и уберите путь.";
 const OPEN_ANNOTATION_LABEL = "Открыть замечание на сайте";
 const REOPEN_FEEDBACK_LABEL = "Вернуть замечание в работу";
 const RESOLVE_FEEDBACK_LABEL = "Закрыть замечание";
-const COPY_SNIPPET_CONTENT = `<i data-lucide="clipboard"></i>${COPY_SNIPPET_LABEL}`;
 
 const apiBase = window.location.port === "5173" ? "http://127.0.0.1:8787" : window.location.origin;
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -33,7 +31,7 @@ class ApiError extends Error {
 }
 
 function iconify() {
-  createIcons({ icons: { Check, Clipboard, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X }, attrs: { "stroke-width": 2 } });
+  createIcons({ icons: { Check, ExternalLink, KeyRound, LockKeyhole, MessageSquare, Plus, RotateCcw, Settings2, Trash2, X }, attrs: { "stroke-width": 2 } });
 }
 
 async function request<T>(pathname: string, init: RequestInit = {}) {
@@ -108,7 +106,6 @@ function renderDashboard(project: Project, annotations: Annotation[], reviewers:
       <main class="workspace">
         <header class="topbar">
           <div class="project-heading"><p class="eyebrow">Проект</p><h1>${escapeHtml(project.name)}</h1></div>
-          <div class="top-actions">${view === "setup" ? `<button class="button primary icon-text" id="copy-snippet">${COPY_SNIPPET_CONTENT}</button>` : ""}</div>
         </header>
         <section class="review-strip" aria-label="Доступ к проверке">
           <div><span class="strip-label">Доступ клиента</span><strong>Персональный код</strong></div>
@@ -123,11 +120,11 @@ function renderDashboard(project: Project, annotations: Annotation[], reviewers:
 }
 
 function bindDashboard(project: Project) {
-  app.querySelector<HTMLButtonElement>("#copy-snippet")?.addEventListener("click", copySnippet);
   app.querySelector<HTMLButtonElement>("#edit-project")?.addEventListener("click", openProjectDialog);
   bindProjectDialog(project);
   bindReviewerCodes();
   app.querySelector<HTMLFormElement>("#reviewer-form")?.addEventListener("submit", submitReviewer);
+  app.querySelectorAll<HTMLButtonElement>("[data-delete-reviewer]").forEach((button) => button.addEventListener("click", () => deleteReviewer(button)));
   app.querySelectorAll<HTMLButtonElement>("[data-status]").forEach((button) => button.addEventListener("click", () => updateStatus(button.dataset.id!, button.dataset.status as Annotation["status"])));
   app.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteAnnotation(button.dataset.delete!)));
   app.querySelectorAll<HTMLButtonElement>("[data-open-preview]").forEach((button) => button.addEventListener("click", () => openAnnotationPreview(button.dataset.openPreview!, button.dataset.pageUrl!)));
@@ -258,16 +255,17 @@ async function showReviewerCode(details: HTMLDetailsElement) {
 }
 
 function renderReviewer({ id, name }: Reviewer) {
-  return `<li><details data-reviewer-id="${escapeHtml(id)}">
+  return `<li><div class="reviewer-row"><details data-reviewer-id="${escapeHtml(id)}">
     <summary>${escapeHtml(name)} <span class="reviewer-code-label">· Показать код</span></summary>
     <output class="reviewer-code" aria-live="polite"></output>
-  </details></li>`;
+  </details><button class="icon-action danger" type="button" data-delete-reviewer="${escapeHtml(id)}" data-reviewer-name="${escapeHtml(name)}" title="Удалить пользователя" aria-label="Удалить пользователя ${escapeHtml(name)}"><i data-lucide="trash-2"></i></button></div></li>`;
 }
 
 function renderReviewers(reviewers: Reviewer[]) {
   return `<section class="setup-section reviewers-section" aria-labelledby="reviewers-title">
     <div><h2 id="reviewers-title">Пользователи</h2><p>Пользователь вводит свой код в виджете на проверяемом сайте. Его имя будет отображаться у замечаний.</p>
-    ${reviewers.length ? `<ul class="reviewer-list">${reviewers.map(renderReviewer).join("")}</ul>` : "<p>Пользователей пока нет.</p>"}</div>
+    ${reviewers.length ? `<ul class="reviewer-list">${reviewers.map(renderReviewer).join("")}</ul>` : "<p>Пользователей пока нет.</p>"}
+    <p class="form-error" id="reviewer-delete-error" role="alert" hidden></p></div>
     <form id="reviewer-form">
       <label>Имя<input name="name" maxlength="${MAX_NAME_LENGTH}" required /></label>
       <label>Персональный код<input name="code" type="password" minlength="${MIN_CODE_LENGTH}" maxlength="${MAX_CODE_LENGTH}" required autocomplete="new-password" /></label>
@@ -297,13 +295,21 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]!);
 }
 
-async function copySnippet() {
-  const button = app.querySelector<HTMLButtonElement>("#copy-snippet");
-  if (!button) return;
-  await navigator.clipboard.writeText(embedSnippet());
-  button.innerHTML = '<i data-lucide="check"></i>Скопировано';
-  iconify();
-  window.setTimeout(() => { button.innerHTML = COPY_SNIPPET_CONTENT; iconify(); }, 1500);
+async function deleteReviewer(button: HTMLButtonElement) {
+  if (!window.confirm(`Удалить пользователя «${button.dataset.reviewerName}»? Его доступ будет отозван.`)) return;
+  const error = app.querySelector<HTMLElement>("#reviewer-delete-error")!;
+  const query = new URLSearchParams({ reviewerId: button.dataset.deleteReviewer! });
+  error.hidden = true;
+  button.disabled = true;
+  try {
+    await request<void>(`${reviewersPath}?${query}`, { method: "DELETE" });
+    await loadDashboard();
+  } catch (caught) {
+    error.textContent = caught instanceof ApiError ? caught.message : "Не удалось удалить пользователя.";
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function updateStatus(id: string, status: Annotation["status"]) {
