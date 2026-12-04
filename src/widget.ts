@@ -400,7 +400,7 @@ class AnnoteWidget {
 
   private isCurrentPage(url: string, current = pageAddress(window.location.href)) {
     const address = pageAddress(url);
-    return address && address.origin === current?.origin && address.path === current.path;
+    return address && address.path === current?.path;
   }
 
   private adoptPreview() {
@@ -751,7 +751,8 @@ class AnnoteWidget {
     }
     const url = webUrl(annotation.page.url);
     if (!url) return;
-    window.location.assign(annotationPreviewUrl(url, annotation.id));
+    const destination = new URL(window.location.origin + url.pathname + url.search + url.hash);
+    window.location.assign(annotationPreviewUrl(destination, annotation.id));
   }
 
   private focusPendingFeedback() {
